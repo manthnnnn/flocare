@@ -69,10 +69,6 @@ const canvasOriginal = document.getElementById("canvasOriginal");
 const canvasDebug = document.getElementById("canvasDebug");
 const canvasResult = document.getElementById("canvasResult");
 
-const videoUrlInput = document.getElementById("videoUrlInput");
-const loadVideoBtn = document.getElementById("loadVideoBtn");
-const videoEmbedBox = document.getElementById("videoEmbedBox");
-
 function setProgressBar(state, pct, message) {
   const clamped = Math.min(100, Math.max(0, Math.round(pct)));
   modelDot.className = `model-dot ${state}`;
@@ -174,59 +170,201 @@ function isPointInCapsule(px, py, cx, cy, angleRad, stripW, stripH, innerScale =
   return Math.hypot(qx, v) <= radius;
 }
 
-function capsuleCoversMask(mask, w, h, cx, cy, angleRad, stripW, stripH) {
+function capsuleCoversMask(mask, w, h, cx, cy, angleRad, stripW, stripH, innerScale = 0.89) {
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       if (!mask[y * w + x]) continue;
-      if (!isPointInCapsule(x, y, cx, cy, angleRad, stripW, stripH, 0.87)) return false;
+      if (!isPointInCapsule(x, y, cx, cy, angleRad, stripW, stripH, innerScale)) return false;
     }
   }
   return true;
 }
 
+function dilateMaskBox(mask, w, h, radius) {
+  const out = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const y0 = Math.max(0, y - radius);
+    const y1 = Math.min(h - 1, y + radius);
+    for (let x = 0; x < w; x++) {
+      if (!mask[y * w + x]) continue;
+      const x0 = Math.max(0, x - radius);
+      const x1 = Math.min(w - 1, x + radius);
+      for (let yy = y0; yy <= y1; yy++) {
+        for (let xx = x0; xx <= x1; xx++) out[yy * w + xx] = 1;
+      }
+    }
+  }
+  return out;
+}
+
+function buildSmoothSkinAlpha(closedSkin, combinedMask, w, h) {
+  const nPix = w * h;
+  const raw = new Uint8Array(nPix);
+  for (let i = 0; i < nPix; i++) {
+    raw[i] = closedSkin[i] || combinedMask[i] ? 1 : 0;
+  }
+  // Keep only substantial connected skin components (>= 2% of image) so isolated
+  // specular noise specks in dark background corners cannot extend the skin clip mask.
+  const base = new Uint8Array(nPix);
+  const visited = new Uint8Array(nPix);
+  const compStack = new Int32Array(nPix);
+  const minCompArea = Math.max(80, Math.floor(0.02 * nPix));
+  for (let i = 0; i < nPix; i++) {
+    if (!raw[i] || visited[i]) continue;
+    let top = 0;
+    const pts = [];
+    compStack[top++] = i;
+    visited[i] = 1;
+    while (top > 0) {
+      const idx = compStack[--top];
+      pts.push(idx);
+      const x = idx % w, y = (idx - x) / w;
+      if (x > 0 && raw[idx - 1] && !visited[idx - 1]) { visited[idx - 1] = 1; compStack[top++] = idx - 1; }
+      if (x + 1 < w && raw[idx + 1] && !visited[idx + 1]) { visited[idx + 1] = 1; compStack[top++] = idx + 1; }
+      if (y > 0 && raw[idx - w] && !visited[idx - w]) { visited[idx - w] = 1; compStack[top++] = idx - w; }
+      if (y + 1 < h && raw[idx + w] && !visited[idx + w]) { visited[idx + w] = 1; compStack[top++] = idx + w; }
+    }
+    if (pts.length >= minCompArea) {
+      for (const p of pts) base[p] = 1;
+    }
+  }
+  // Flood-fill background pixels reachable from the 4 frame borders so interior dark hairs/holes
+  // inside the arm are never turned into transparent cutouts inside a plaster.
+  const outsideBg = new Uint8Array(nPix);
+  const q = new Int32Array(nPix);
+  let head = 0, tail = 0;
+  for (let x = 0; x < w; x++) {
+    if (!base[x]) { outsideBg[x] = 1; q[tail++] = x; }
+    const bIdx = (h - 1) * w + x;
+    if (!base[bIdx] && !outsideBg[bIdx]) { outsideBg[bIdx] = 1; q[tail++] = bIdx; }
+  }
+  for (let y = 0; y < h; y++) {
+    const lIdx = y * w;
+    if (!base[lIdx] && !outsideBg[lIdx]) { outsideBg[lIdx] = 1; q[tail++] = lIdx; }
+    const rIdx = y * w + (w - 1);
+    if (!base[rIdx] && !outsideBg[rIdx]) { outsideBg[rIdx] = 1; q[tail++] = rIdx; }
+  }
+  while (head < tail) {
+    const idx = q[head++];
+    const x = idx % w, y = (idx - x) / w;
+    if (x > 0 && !base[idx - 1] && !outsideBg[idx - 1]) { outsideBg[idx - 1] = 1; q[tail++] = idx - 1; }
+    if (x + 1 < w && !base[idx + 1] && !outsideBg[idx + 1]) { outsideBg[idx + 1] = 1; q[tail++] = idx + 1; }
+    if (y > 0 && !base[idx - w] && !outsideBg[idx - w]) { outsideBg[idx - w] = 1; q[tail++] = idx - w; }
+    if (y + 1 < h && !base[idx + w] && !outsideBg[idx + w]) { outsideBg[idx + w] = 1; q[tail++] = idx + w; }
+  }
+  const filled = new Float32Array(nPix);
+  for (let i = 0; i < nPix; i++) filled[i] = outsideBg[i] ? 0.0 : 1.0;
+
+  // Separable 9x9 smoothing pass for smooth curved clipping at the arm boundary (no jagged teeth)
+  const tmp = new Float32Array(nPix);
+  const out = new Float32Array(nPix);
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      let s = 0;
+      for (let dx = -4; dx <= 4; dx++) {
+        s += filled[row + Math.min(w - 1, Math.max(0, x + dx))];
+      }
+      tmp[row + x] = s / 9;
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    for (let y = 0; y < h; y++) {
+      let s = 0;
+      for (let dy = -4; dy <= 4; dy++) {
+        s += tmp[Math.min(h - 1, Math.max(0, y + dy)) * w + x];
+      }
+      out[y * w + x] = s / 9;
+    }
+  }
+  return out;
+}
+
 function fitBandAidToWoundAndArm(wound, closedSkin, redMap, w, h) {
   let [cx, cy] = wound.boxCenter;
   const rad = (wound.angleDeg * Math.PI) / 180;
+  const cosA = Math.cos(rad);
+  const sinA = Math.sin(rad);
 
-  // Size plaster from oriented bounding box + ~16-24% margin on length & width
-  const isLarge = wound.woundLength >= 0.42 * Math.min(w, h);
-  const isCompact = wound.woundLength / Math.max(1, wound.woundWidth) < 1.75;
-  let targetLen = Math.max(wound.woundLength * (isLarge ? 1.18 : isCompact ? 1.24 : 1.30), wound.woundWidth * 1.50, 64);
-  let targetWid = Math.max(wound.woundWidth * (isLarge ? 1.18 : 1.28), targetLen * 0.42, 30);
-  targetLen = Math.max(targetLen, targetWid * 1.75);
-  targetWid = Math.max(targetWid, targetLen / 2.75);
+  // Strict Rule: Start from oriented bounding box + small 10% margin (8-12%)
+  let targetLen = Math.max(wound.woundLength * 1.10, 44);
+  let targetWid = Math.max(wound.woundWidth * 1.10, 22);
+  targetLen = Math.max(targetLen, targetWid * 1.35);
+  targetWid = Math.max(targetWid, targetLen * 0.24, 22);
 
-  // Check coverage against wound mask (and nearby connected redness for small/medium wounds)
+  // Target pixels to cover: BFS flood-fill from wound mask into directly connected redness (<= 26px)
   const [bx, by, bw, bh] = wound.bbox;
   const checkMask = new Uint8Array(wound.mask);
-  if (!isLarge) {
-    const padCheck = 12;
-    for (let y = Math.max(0, by - padCheck); y < Math.min(h, by + bh + padCheck); y++) {
-      for (let x = Math.max(0, bx - padCheck); x < Math.min(w, bx + bw + padCheck); x++) {
-        const idx = y * w + x;
-        if (closedSkin[idx] && redMap[idx] >= 7.5) checkMask[idx] = 1;
+  const minX = Math.max(0, bx - 26), maxX = Math.min(w - 1, bx + bw - 1 + 26);
+  const minY = Math.max(0, by - 26), maxY = Math.min(h - 1, by + bh - 1 + 26);
+  const q = [];
+  for (let y = by; y < by + bh; y++) {
+    for (let x = bx; x < bx + bw; x++) {
+      if (wound.mask[y * w + x]) q.push(y * w + x);
+    }
+  }
+  for (let head = 0; head < q.length; head++) {
+    const idx = q[head];
+    const x = idx % w, y = (idx - x) / w;
+    for (let dy = -1; dy <= 1; dy++) {
+      const ny = y + dy;
+      if (ny < minY || ny > maxY) continue;
+      for (let dx = -1; dx <= 1; dx++) {
+        const nx = x + dx;
+        if (nx < minX || nx > maxX) continue;
+        const nIdx = ny * w + nx;
+        if (!checkMask[nIdx] && (closedSkin[nIdx] || wound.mask[nIdx]) && redMap[nIdx] >= 6.5) {
+          checkMask[nIdx] = 1;
+          q.push(nIdx);
+        }
       }
     }
   }
 
-  const maxSteps = isLarge ? 2 : 4;
-  for (let step = 0; step < maxSteps; step++) {
-    if (capsuleCoversMask(checkMask, w, h, cx, cy, rad, targetLen, targetWid)) break;
-    targetLen *= 1.09;
-    targetWid *= 1.08;
+  // Iterative directional coverage refinement: expand ONLY along axes with uncovered target pixels
+  for (let step = 0; step < 6; step++) {
+    let uncovered = 0;
+    let sumU = 0, sumV = 0;
+    let maxAbsU = 0, maxAbsV = 0;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (!checkMask[y * w + x]) continue;
+        if (!isPointInCapsule(x, y, cx, cy, rad, targetLen, targetWid, 0.89)) {
+          uncovered++;
+          const dx = x - cx, dy = y - cy;
+          const u = dx * cosA + dy * sinA;
+          const v = -dx * sinA + dy * cosA;
+          sumU += u;
+          sumV += v;
+          if (Math.abs(u) > maxAbsU) maxAbsU = Math.abs(u);
+          if (Math.abs(v) > maxAbsV) maxAbsV = Math.abs(v);
+        }
+      }
+    }
+    if (uncovered === 0) break;
+
+    const avgU = sumU / uncovered;
+    const avgV = sumV / uncovered;
+    // Nudge center modestly toward deficient pixels
+    cx += 0.28 * (avgU * cosA - avgV * sinA);
+    cy += 0.28 * (avgU * sinA + avgV * cosA);
+    if (maxAbsU >= targetLen * 0.34) targetLen *= 1.07;
+    if (maxAbsV >= targetWid * 0.32) targetWid *= 1.07;
+    if (maxAbsU < targetLen * 0.34 && maxAbsV < targetWid * 0.32) {
+      targetLen *= 1.06;
+      targetWid *= 1.06;
+    }
   }
 
-  // Cap maximum plaster length so large wounds don't dominate the entire frame
-  const maxSpan = Math.min(w, h) * 0.85;
+  // Cap maximum plaster span so a single plaster cannot dominate the entire frame
+  const maxSpan = Math.min(w, h) * 0.86;
   if (targetLen > maxSpan) {
     const s = maxSpan / targetLen;
     targetLen *= s;
     targetWid *= s;
   }
 
-  // Stay strictly on skin: check rotated capsule perimeter against closedSkin
-  const cosA = Math.cos(rad);
-  const sinA = Math.sin(rad);
+  // Stay strictly on skin: pull center gently onto arm ONLY while keeping full wound coverage
   const localSkinR = Math.max(36, Math.round(Math.max(targetLen, targetWid) * 0.65));
   let skinSumX = 0, skinSumY = 0, skinCnt = 0;
   for (let y = Math.max(0, Math.round(cy - localSkinR)); y < Math.min(h, Math.round(cy + localSkinR)); y += 2) {
@@ -254,29 +392,32 @@ function fitBandAidToWoundAndArm(wound, closedSkin, redMap, w, h) {
     return { off, tot };
   };
 
-  for (let iter = 0; iter < 10; iter++) {
+  for (let iter = 0; iter < 8; iter++) {
     const { off, tot } = countOffSkin(cx, cy, targetLen, targetWid);
-    if (off / tot <= 0.05) break;
-
-    const stepCx = cx + (armCx - cx) * 0.25;
-    const stepCy = cy + (armCy - cy) * 0.25;
+    if (off / tot <= 0.02) break;
+    const stepCx = cx + (armCx - cx) * 0.24;
+    const stepCy = cy + (armCy - cy) * 0.24;
     if (
       countOffSkin(stepCx, stepCy, targetLen, targetWid).off < off &&
-      capsuleCoversMask(wound.mask, w, h, stepCx, stepCy, rad, targetLen, targetWid)
+      capsuleCoversMask(wound.mask, w, h, stepCx, stepCy, rad, targetLen, targetWid, 0.93)
     ) {
       cx = stepCx;
       cy = stepCy;
       continue;
     }
-
-    const nextLen = targetLen * 0.93;
-    const nextWid = targetWid * 0.93;
-    if (nextLen >= wound.woundLength * 1.02 && nextWid >= wound.woundWidth * 1.02) {
+    const nextLen = targetLen * 0.95;
+    const nextWid = targetWid * 0.95;
+    if (
+      off / tot > 0.06 &&
+      nextLen >= wound.woundLength * 0.94 &&
+      nextWid >= wound.woundWidth * 0.90 &&
+      capsuleCoversMask(wound.mask, w, h, cx, cy, rad, nextLen, nextWid, 0.94)
+    ) {
       targetLen = nextLen;
       targetWid = nextWid;
-    } else {
-      break;
+      continue;
     }
+    break;
   }
 
   return { cx, cy, rad, targetLen, targetWid };
@@ -321,8 +462,8 @@ function createNaturalBandAidSprite(bandaidSource, skinRGB, targetW, targetH) {
       const qx = Math.max(0, dx - straightHalfX);
       const distInside = radius - Math.hypot(qx, dy);
 
-      // Feathered border over outer ~10% of strip height
-      const featherBand = Math.max(4.5, sh * 0.10);
+      // Feathered border over outer ~6% of strip height
+      const featherBand = Math.max(2.5, sh * 0.06);
       const edgeFactor = Math.min(1, Math.max(0, distInside / featherBand));
       const smoothEdge = edgeFactor * edgeFactor * (3 - 2 * edgeFactor);
 
@@ -337,7 +478,7 @@ function createNaturalBandAidSprite(bandaidSource, skinRGB, targetW, targetH) {
       d[idx + 1] = Math.min(255, Math.max(0, Math.round(targetG * shadeRatio)));
       d[idx + 2] = Math.min(255, Math.max(0, Math.round(targetB * shadeRatio)));
 
-      const opacityCap = inPad ? 0.99 : 0.95;
+      const opacityCap = inPad ? 0.99 : 0.97;
       d[idx + 3] = Math.round(origA * smoothEdge * opacityCap);
     }
   }
@@ -516,11 +657,21 @@ function renderOutputs(det, workCtxObj, elapsedSec) {
     dctx.fillText(label, lx + 5, ly - 6);
   });
 
-  // 3. Band-Aid Applied canvas (draw shadow + skin-matched plaster for EVERY wound)
+  // 3. Band-Aid Applied canvas: draw shadows & skin-matched plasters, clipped strictly to skin!
   canvasResult.width = w;
   canvasResult.height = h;
   const rctx = canvasResult.getContext("2d");
   rctx.drawImage(workCanvas, 0, 0);
+
+  const shadowLayer = document.createElement("canvas");
+  shadowLayer.width = w;
+  shadowLayer.height = h;
+  const sLayerCtx = shadowLayer.getContext("2d");
+
+  const plasterLayer = document.createElement("canvas");
+  plasterLayer.width = w;
+  plasterLayer.height = h;
+  const pLayerCtx = plasterLayer.getContext("2d");
 
   const placements = [];
   for (const wd of det.wounds) {
@@ -528,47 +679,83 @@ function renderOutputs(det, workCtxObj, elapsedSec) {
     const sprite = createNaturalBandAidSprite(bandaidImg, wd.skinRGB, fit.targetLen, fit.targetWid);
     const shadow = buildCapsuleShadowCanvas(fit.targetLen, fit.targetWid);
 
-    rctx.save();
-    rctx.translate(fit.cx, fit.cy);
-    rctx.rotate(fit.rad);
-    // Draw soft contact shadow first, then plaster
-    rctx.drawImage(
+    sLayerCtx.save();
+    sLayerCtx.translate(fit.cx, fit.cy);
+    sLayerCtx.rotate(fit.rad);
+    sLayerCtx.drawImage(
       shadow.canvas,
       -fit.targetLen / 2 - shadow.pad + 2,
       -fit.targetWid / 2 - shadow.pad + 3
     );
-    rctx.drawImage(sprite, -fit.targetLen / 2, -fit.targetWid / 2, fit.targetLen, fit.targetWid);
-    rctx.restore();
+    sLayerCtx.restore();
+
+    pLayerCtx.save();
+    pLayerCtx.translate(fit.cx, fit.cy);
+    pLayerCtx.rotate(fit.rad);
+    pLayerCtx.drawImage(sprite, -fit.targetLen / 2, -fit.targetWid / 2, fit.targetLen, fit.targetWid);
+    pLayerCtx.restore();
 
     placements.push(fit);
   }
 
-  // Honest coverage audit: verify whether strong redness in candidate wound regions remains uncovered outside all plasters
-  const auditMask = det.candidateUnion || det.closedSkin;
+  // Intersect & clip BOTH shadow & plaster layers strictly with the arm skin mask
+  const skinAlpha = buildSmoothSkinAlpha(det.closedSkin, combinedMask, w, h);
+  const shImg = sLayerCtx.getImageData(0, 0, w, h);
+  const plImg = pLayerCtx.getImageData(0, 0, w, h);
+  for (let i = 0; i < w * h; i++) {
+    const aScale = skinAlpha[i];
+    shImg.data[i * 4 + 3] = Math.round(shImg.data[i * 4 + 3] * aScale);
+    plImg.data[i * 4 + 3] = Math.round(plImg.data[i * 4 + 3] * aScale);
+  }
+  sLayerCtx.putImageData(shImg, 0, 0);
+  pLayerCtx.putImageData(plImg, 0, 0);
+
+  rctx.drawImage(shadowLayer, 0, 0);
+  rctx.drawImage(plasterLayer, 0, 0);
+
+  // Strict Rule Self-Checks directly from rendered plaster alpha:
+  // (a) Red wound pixels visible outside plaster (must be 0)
+  // (b) Healthy-skin pixels covered beyond small margin (minimal)
+  const nearCombined = dilateMaskBox(combinedMask, w, h, 14);
+  let combinedArea = 0;
+  let spanSum = 0;
+  for (const wd of det.wounds) spanSum += Math.max(wd.woundLength, wd.woundWidth);
+  for (let i = 0; i < w * h; i++) if (combinedMask[i]) combinedArea++;
+  const marginPx = Math.max(6, Math.round(0.08 * (spanSum / Math.max(1, det.wounds.length))));
+  const smallMarginMask = dilateMaskBox(combinedMask, w, h, marginPx);
+
   let uncoveredRedPx = 0;
   let totalStrongRedPx = 0;
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const idx = y * w + x;
-      if (!auditMask[idx] || det.redMap[idx] < 9.5) continue;
+  let healthySkinExcessPx = 0;
+  for (let i = 0; i < w * h; i++) {
+    const pAlpha = plImg.data[i * 4 + 3];
+    const inAuditWound = combinedMask[i] || (nearCombined[i] && det.closedSkin[i]);
+    if (inAuditWound && det.redMap[i] >= 9.0) {
       totalStrongRedPx++;
-      const covered = placements.some((fit) =>
-        isPointInCapsule(x, y, fit.cx, fit.cy, fit.rad, fit.targetLen, fit.targetWid, 0.92)
-      );
-      if (!covered) uncoveredRedPx++;
+      if (pAlpha < 85) uncoveredRedPx++;
+    }
+    if (det.closedSkin[i] && det.redMap[i] < 3.5 && !smallMarginMask[i] && pAlpha >= 115) {
+      healthySkinExcessPx++;
     }
   }
   const uncoveredFrac = totalStrongRedPx > 0 ? uncoveredRedPx / totalStrongRedPx : 0;
-  const partialCoverageWarning = uncoveredRedPx > 65 && uncoveredFrac > 0.08;
+  const healthyExcessPct = Math.round((healthySkinExcessPx / Math.max(1, combinedArea)) * 100);
+  const excessiveHealthySkin = healthySkinExcessPx > Math.max(700, combinedArea * 1.15);
+  const partialCoverageWarning = uncoveredRedPx > 0 || excessiveHealthySkin;
 
   if (partialCoverageWarning) {
     partialCoverageBanner.classList.remove("hidden");
-    partialCoverageBanner.textContent = `Partial coverage — about ${Math.round(
-      uncoveredFrac * 100
-    )}% of visible wound redness remains outside the placed plaster(s).`;
+    const reasons = [];
+    if (uncoveredRedPx > 0) {
+      reasons.push(`${uncoveredRedPx} red wound px visible outside plaster`);
+    }
+    if (excessiveHealthySkin) {
+      reasons.push(`${healthySkinExcessPx} healthy-skin px covered beyond margin`);
+    }
+    partialCoverageBanner.textContent = `Partial / imperfect coverage warning — ${reasons.join("; ")}.`;
   } else if (det.wounds.length > 1) {
     multiWoundBanner.classList.remove("hidden");
-    multiWoundBanner.textContent = `${det.wounds.length} separate wounds detected — a skin-matched band-aid was placed on each wound.`;
+    multiWoundBanner.textContent = `${det.wounds.length} separate wounds detected — all covered cleanly with zero red pixels outside.`;
   }
 
   for (const fit of placements) {
@@ -617,6 +804,23 @@ function renderOutputs(det, workCtxObj, elapsedSec) {
     })
     .join("<hr style='border:none;border-top:1px solid #e2e8f0;margin:0.55rem 0;'>");
 
+  const faintLines =
+    det.faintSpots && det.faintSpots.length > 0
+      ? det.faintSpots
+          .map(
+            (fs) =>
+              `<div style="margin-top:0.45rem;color:#92400e;"><strong>Faint secondary spot / possible healed scar (below treatment threshold):</strong> ` +
+              `Center (${fs.boxCenter[0].toFixed(1)}, ${fs.boxCenter[1].toFixed(1)}) px | ` +
+              `Size ${fs.woundLength.toFixed(1)} &times; ${fs.woundWidth.toFixed(1)} px | Peak redness ${fs.maxRed}</div>`
+          )
+          .join("")
+      : "";
+
+  const selfCheckLine =
+    `<div style="margin-top:0.55rem;color:#0f172a;"><strong>Strict Self-Check:</strong> ` +
+    `Red wound px outside plaster: <strong>${uncoveredRedPx}</strong> &nbsp;|&nbsp; ` +
+    `Healthy-skin px covered beyond margin: <strong>${healthySkinExcessPx}</strong> (${healthyExcessPct}% of wound area)</div>`;
+
   const extraMeta = [
     `<strong>Run Time:</strong> ${elapsedSec}s`,
     det.enhanced ? "<strong>Pre-processing:</strong> Auto-enhanced dim/low-contrast photo" : null,
@@ -625,7 +829,7 @@ function renderOutputs(det, workCtxObj, elapsedSec) {
     .filter(Boolean)
     .join(" &nbsp;|&nbsp; ");
 
-  detailsBody.innerHTML = `${woundLines}<div style="margin-top:0.55rem;color:#475569;">${extraMeta}</div>`;
+  detailsBody.innerHTML = `${woundLines}${faintLines}${selfCheckLine}<div style="margin-top:0.45rem;color:#475569;">${extraMeta}</div>`;
 
   window.__lastFlocCareResult = {
     image: activeFileName,
@@ -634,6 +838,9 @@ function renderOutputs(det, workCtxObj, elapsedSec) {
     fallbackReason: det.fallbackReason,
     partialCoverageWarning,
     uncoveredRedPx,
+    healthySkinExcessPx,
+    healthyExcessPct,
+    faintSpots: det.faintSpots || [],
     elapsedSec: Number(elapsedSec),
     wounds: det.wounds.map((wd) => ({
       method: wd.method,
@@ -766,189 +973,6 @@ downloadBtn.addEventListener("click", () => {
   downloadConfirm.classList.remove("hidden");
 });
 
-// ---------- Demo Video Link Embedder ----------
-
-function parseVideoEmbed(urlStr) {
-  const url = urlStr.trim();
-  if (!url) return null;
-
-  const ytMatch = url.match(
-    /(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([A-Za-z0-9_-]{6,})/
-  );
-  if (ytMatch) {
-    return `<iframe src="https://www.youtube.com/embed/${ytMatch[1]}" allow="autoplay; encrypted-media" allowfullscreen></iframe>`;
-  }
-  const loomMatch = url.match(/loom\.com\/share\/([A-Za-z0-9]+)/);
-  if (loomMatch) {
-    return `<iframe src="https://www.loom.com/embed/${loomMatch[1]}" allowfullscreen></iframe>`;
-  }
-  const gdMatch = url.match(/drive\.google\.com\/file\/d\/([^/]+)/);
-  if (gdMatch) {
-    return `<iframe src="https://drive.google.com/file/d/${gdMatch[1]}/preview" allow="autoplay"></iframe>`;
-  }
-  if (/\.(mp4|webm|ogg)(\?.*)?$/i.test(url)) {
-    return `<video controls src="${url}"></video>`;
-  }
-  return `<div class="video-placeholder">Demo Video Link: <a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a></div>`;
-}
-
-loadVideoBtn.addEventListener("click", () => {
-  const html = parseVideoEmbed(videoUrlInput.value);
-  if (html) videoEmbedBox.innerHTML = html;
-});
-
-// ---------- Real Test Report Table (Populated from Verified 11-Image Browser Run) ----------
-
-const TEST_REPORT_ROWS = [
-  {
-    image: "abrasions_14.png",
-    variance: "Gallery • Light skin scrape / Bright daylight / 97.0 × 38.4 px / +21.1°",
-    found: "Yes",
-    badgeClass: "badge-pass",
-    time: "9.87s",
-    confidence: "MobileSAM (ViT-Tiny WASM) — 0.949 predicted IoU (auto-enhanced)",
-    quality: "Looks natural",
-    notes: "Primary forearm abrasion covered cleanly with skin-matched plaster & soft shadow (0 strong red px uncovered); faint older upper bruise ignored.",
-  },
-  {
-    image: "abrasions_20.png",
-    variance: "Gallery • Medium-tan abrasion / Dim warm indoor / 241.7 × 147.8 px / -40.4°",
-    found: "Yes",
-    badgeClass: "badge-pass",
-    time: "9.23s",
-    confidence: "MobileSAM (ViT-Tiny WASM) — 0.918 predicted IoU",
-    quality: "Looks natural",
-    notes: "Covers the full large abrasion (0 strong red px uncovered) while staying cleanly inside the arm border off the black background.",
-  },
-  {
-    image: "cut_56.png",
-    variance: "Gallery • Very dark brown skin / Angled dim light / 154.0 × 48.6 px / +14.2°",
-    found: "Yes",
-    badgeClass: "badge-pass",
-    time: "9.11s",
-    confidence: "MobileSAM (ViT-Tiny WASM) — 0.915 predicted IoU (auto-enhanced)",
-    quality: "Looks natural",
-    notes: "94% Lab median skin-ring tint matches dark brown skin naturally with soft shadow and 0 strong red px uncovered.",
-  },
-  {
-    image: "laseration_4.png",
-    variance: "Gallery • Tricky: 2 wounds / Textured medium skin / 91.4×82.7 (-11.2°) & 118.4×90.6 px (+52.4°)",
-    found: "Yes (2)",
-    badgeClass: "badge-pass",
-    time: "9.72s",
-    confidence: "MobileSAM (ViT-Tiny WASM) — 0.962 & 0.927 predicted IoU",
-    quality: "Mostly covered",
-    notes: "Both separate lacerations detected and fitted with two independent tilted band-aids that stay off the striped shirt.",
-  },
-  {
-    image: "burns_2.png",
-    variance: "Gallery • Tricky: Blurry & dark / Cool dim light / 86.5×31.4 (-42.4°) & 32.4×21.9 px (+15.0°)",
-    found: "Yes (2)",
-    badgeClass: "badge-pass",
-    time: "10.04s",
-    confidence: "MobileSAM (ViT-Tiny WASM) — 0.883 & 0.859 predicted IoU (CLAHE + bilateral)",
-    quality: "Looks natural",
-    notes: "After CLAHE + bilateral enhancement, MobileSAM detects and covers both red wound spots with desaturated pale-cool tinting (0 red px uncovered).",
-  },
-  {
-    image: "normal_48.png",
-    variance: "Gallery • Tricky: Healthy skin (no wound) / Soft indoor",
-    found: "No (Correct)",
-    badgeClass: "badge-pass",
-    time: "0.38s",
-    confidence: "No wound detected (healthy skin rejected)",
-    quality: "N/A",
-    notes: "Pre-screen redness map finds no wound region and skips heavy neural inference cleanly with zero false band-aid.",
-  },
-  {
-    image: "abrasions_157.png",
-    variance: "Unseen Upload • Dark brown hairy skin / Indoor flash / 102.2×52.4 (-22.5°) & 38.9×29.6 px (-7.8°)",
-    found: "Yes (2)",
-    badgeClass: "badge-pass",
-    time: "9.87s",
-    confidence: "MobileSAM (ViT-Tiny WASM) — 0.964 & 0.911 predicted IoU",
-    quality: "Looks natural",
-    notes: "Detects both the main shin abrasion and the lower-left secondary scrape, covering both with dark skin-matched plasters (0 red px uncovered).",
-  },
-  {
-    image: "laseration_54.png",
-    variance: "Unseen Upload • Fair skin / Bright indoor / 199.5 × 110.0 px forked cut / -72.7°",
-    found: "Yes",
-    badgeClass: "badge-pass",
-    time: "8.89s",
-    confidence: "MobileSAM (ViT-Tiny WASM) — 0.935 predicted IoU",
-    quality: "Looks natural",
-    notes: "Oriented bounding box plus capsule coverage check enclose both the main stem and lower-left forked branch (0 red px uncovered).",
-  },
-  {
-    image: "laseration_39.png",
-    variance: "Unseen Upload • Medium skin / Warm yellow light / 169.4 × 35.5 px / +13.3°",
-    found: "Yes",
-    badgeClass: "badge-pass",
-    time: "9.10s",
-    confidence: "MobileSAM (ViT-Tiny WASM) — 0.982 predicted IoU (auto-enhanced)",
-    quality: "Looks natural",
-    notes: "Adapts cleanly to yellow-tinted lighting and covers the entire horizontal laceration (0 strong red px uncovered).",
-  },
-  {
-    image: "cut_7.png",
-    variance: "Unseen Upload • Light skin knuckle cut / Cool shadow / 105.6 × 29.6 px / -56.3°",
-    found: "Yes",
-    badgeClass: "badge-pass",
-    time: "10.19s",
-    confidence: "MobileSAM (ViT-Tiny WASM) — 0.941 predicted IoU (auto-enhanced)",
-    quality: "Looks natural",
-    notes: "Edge-touching healthy fingers filtered out; knuckle cut detected and covered completely with matched pale skin tint (0 red px uncovered).",
-  },
-  {
-    image: "abrasions_148.png",
-    variance: "Unseen Upload • Medium-tan skin / Indoor light / 220.8 × 113.9 px / +49.1°",
-    found: "Yes",
-    badgeClass: "badge-warn",
-    time: "8.93s",
-    confidence: "MobileSAM (ViT-Tiny WASM) — 0.980 predicted IoU",
-    quality: "Partial coverage warned",
-    notes: "Covers main diagonal abrasion inside arm edge; honest partial-coverage banner shown because a tiny lower scratch tip & small separate scratch (196 red px) remain outside.",
-  },
-];
-
-window.__reportSummaryHtml =
-  "<strong>Summary:</strong> <strong>11 / 11</strong> verified browser runs matched expected behavior " +
-  "(<strong>10 / 10</strong> wound photos detected by <code>MobileSAM (ViT-Tiny WASM)</code> in <strong>8.89s – 10.19s</strong> warm, " +
-  "including multi-wound detection on <code>laseration_4.png</code>, <code>burns_2.png</code>, and <code>abrasions_157.png</code>, " +
-  "plus healthy skin rejection on <code>normal_48.png</code> in <strong>0.38s</strong>; cold browser preload completed in <strong>17.92s</strong> before caching).<br>" +
-  "<strong>Known Limits:</strong> " +
-  "(1) When a large wound sits right against an arm/background edge (<code>abrasions_148.png</code>), keeping the plaster on the arm limits widening so tiny outer scratch tips or very small faint side scratches can stay outside — the app detects this and surfaces an honest partial-coverage warning; " +
-  "(2) Faint secondary scratches below the secondary region threshold may not receive a separate band-aid; " +
-  "(3) If MobileSAM fails redness verification on an unusual image, the full-extent Lab region-growing fallback activates with unmeasured confidence (never faked as an IoU score); " +
-  "(4) First-visit download (~42.6 MB encoder + decoder + WASM runtime) takes ~18–32s cold depending on network, and ~9–10s per wound image on CPU; " +
-  "(5) IoU values shown (0.859–0.982) are MobileSAM's internal predicted confidence estimates, not measured ground-truth accuracy.";
-
-function renderReportTable() {
-  const tbody = document.getElementById("reportTableBody");
-  const summary = document.getElementById("reportSummary");
-  if (!TEST_REPORT_ROWS.length) {
-    tbody.innerHTML =
-      '<tr><td colspan="7" style="text-align:center;color:#64748b;">Running live verification suite…</td></tr>';
-    return;
-  }
-  tbody.innerHTML = TEST_REPORT_ROWS.map(
-    (r) => `
-      <tr>
-        <td><code>${r.image}</code></td>
-        <td>${r.variance}</td>
-        <td><span class="${r.badgeClass || "badge-pass"}">${r.found}</span></td>
-        <td>${r.time}</td>
-        <td>${r.confidence}</td>
-        <td>${r.quality}</td>
-        <td>${r.notes}</td>
-      </tr>
-    `
-  ).join("");
-  summary.innerHTML = window.__reportSummaryHtml || "";
-}
-
-renderReportTable();
 selectImage("test_images/abrasions_14.png", "abrasions_14.png", VARIANCE_LABELS["abrasions_14.png"]).catch(
   console.error
 );

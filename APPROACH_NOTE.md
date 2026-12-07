@@ -1,0 +1,9 @@
+# FlocCare — Approach Note
+
+I built FlocCare to automatically detect uncovered wounds on arm photos and place realistic, skin-matched band-aids over them directly in the browser.
+
+For detection, I run **MobileSAM** (Meta's Segment Anything Model distilled to ViT-Tiny ONNX) inside a non-blocking Web Worker using WebAssembly. Before inference, dark or low-contrast photos are enhanced on a working copy using CLAHE on luminance plus bilateral denoising. Next, I build a local CIE Lab redness map inside the skin mask, extract candidate wound regions, and prompt MobileSAM with multiple redness-weighted positive points, negative skin points, and a tight bounding box. A verification filter keeps only compact masks with strong redness overlap (rejecting full-width limb edges and low-confidence healthy-skin false positives), trims non-red outer halos, and handles multiple separate wounds per photo. When MobileSAM fails verification, a morphologically closed and dilated Lab region-growing fallback runs and is clearly labelled without a fake confidence score, alongside a lower-threshold check for faint spots or scars.
+
+From each wound mask, principal component analysis computes the oriented bounding box, centre, size, and tilt angle. Each plaster starts at the wound's oriented dimensions plus a 10% margin, grows only along uncovered axes, clips strictly to the skin mask so nothing overhangs backgrounds, and tints toward the median surrounding skin colour with feathered edges and a soft drop shadow. Two self-check pixel counts report uncovered wound redness and healthy-skin coverage transparently.
+
+I tested FlocCare across six gallery variances and held-out photos from the public Apache-2.0 `rupeshsah/wound` dataset. An honest limitation is that zero-shot MobileSAM runs at ~9s per CPU image and can leave partial coverage near frame edges or faint scars; fine-tuning a lightweight wound segmentation head would improve boundary precision and speed next.

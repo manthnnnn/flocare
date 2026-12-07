@@ -16,12 +16,6 @@
             Detects wounds on arm photos using MobileSAM (WebAssembly neural network) and blends skin-matched, angled band-aids over each wound.
           </p>
         </div>
-        <nav class="quick-nav" aria-label="Page sections">
-          <a href="#workspaceSection">Detector</a>
-          <a href="#approachSection">My Approach</a>
-          <a href="#testReportSection">Test Report</a>
-          <a href="#demoVideoSection">Demo Video</a>
-        </nav>
       </div>
     </header>
 
@@ -183,84 +177,6 @@
         </div>
       </section>
     </main>
-
-    <!-- My Approach (150-300 words, honest first person) -->
-    <section class="content-section" id="approachSection">
-      <hr class="divider" />
-      <h2>My Approach</h2>
-      <div class="prose-card">
-        <p>
-          I built FlocCare to automatically detect uncovered wounds on arm photos and place realistic band-aids over them directly in the browser.
-        </p>
-        <p>
-          For detection, I run <strong>MobileSAM</strong> (a distilled ViT-Tiny version of Meta's Segment Anything Model exported to ONNX) inside a non-blocking Web Worker using WebAssembly. Before inference, dark or low-contrast photos are lightly enhanced on a working copy (CLAHE on lightness plus bilateral denoising). MobileSAM encodes the image once and decodes masks from multi-point CIE Lab redness peaks, negative skin points, and bounding boxes. A documented scoring rule picks non-overlapping wound masks inside surrounding healthy skin that show strong redness overlap, supporting multiple wounds per image and rejecting limb spillover. If MobileSAM fails verification, a morphologically closed and dilated Lab region-growing fallback runs and is clearly labelled.
-        </p>
-        <p>
-          From each wound mask, principal component analysis computes the oriented bounding box, centre, size, and angle. I tint the transparent band-aid asset closely toward the sampled surrounding skin colour so it matches light to very dark skin tones, soften the outer edges, transfer subtle skin texture, add a soft drop shadow, and verify full coverage so no wound pokes out.
-        </p>
-        <p>
-          I tested this across six gallery variances and unseen real wound photos from the public Apache-2.0 <code>rupeshsah/wound</code> dataset. An honest limit is that zero-shot MobileSAM can miss very blurry wounds (falling back to colour growing) and takes several seconds per CPU run; fine-tuning a wound-specific decoder head would improve accuracy and speed next.
-        </p>
-      </div>
-    </section>
-
-    <!-- Test Report (REAL results only) -->
-    <section class="content-section" id="testReportSection">
-      <hr class="divider" />
-      <h2>Test Report</h2>
-      <p class="section-lead">
-        Real results recorded from running this exact Web Worker pipeline in headless Chromium across all 6 tricky gallery images and 5 unseen held-out images from <code>rupeshsah/wound</code> (Apache-2.0). IoU values are MobileSAM's internal predicted confidence, <em>not</em> measured ground-truth accuracy.
-      </p>
-      <div class="table-wrap">
-        <table class="report-table" id="reportTable">
-          <thead>
-            <tr>
-              <th>Image Name</th>
-              <th>Set &amp; Variance (Skin / Lighting / Size / Angle)</th>
-              <th>Wound Found</th>
-              <th>Detection Time</th>
-              <th>Method &amp; Predicted Confidence (Not Measured Accuracy)</th>
-              <th>Overlay Quality</th>
-              <th>Notes</th>
-            </tr>
-          </thead>
-          <tbody id="reportTableBody"></tbody>
-        </table>
-      </div>
-      <div class="summary-card" id="reportSummary"></div>
-    </section>
-
-    <!-- Demo Video Section -->
-    <section class="content-section" id="demoVideoSection">
-      <hr class="divider" />
-      <h2>Demo Video</h2>
-      <div class="video-card">
-        <div class="video-input-row">
-          <input
-            type="url"
-            id="videoUrlInput"
-            class="video-input"
-            placeholder="Paste your demo video link here (YouTube, Loom, Google Drive, or direct MP4)"
-          />
-          <button type="button" id="loadVideoBtn" class="secondary-btn">Load Video</button>
-        </div>
-        <div class="video-embed-box" id="videoEmbedBox">
-          <div class="video-placeholder" id="videoPlaceholder">
-            <strong>Paste your demo video link here</strong> (e.g. YouTube, Loom, Google Drive, or MP4) and click <strong>Load Video</strong> to watch it directly on this page.
-          </div>
-        </div>
-        <div class="checklist-box">
-          <h3>One-Take Recording Checklist</h3>
-          <ol>
-            <li><strong>Open the app:</strong> Show the preloaded banner ("MobileSAM ready — 100%") and the full-width layout.</li>
-            <li><strong>Run image 1 (<code>abrasions_14.png</code>):</strong> Click <strong>Detect &amp; Apply Band-Aid</strong>, point out the live % progress right on the photo, then drag the <strong>0 Original → 100 After</strong> slider.</li>
-            <li><strong>Run image 2 (<code>cut_56.png</code> — very dark skin):</strong> Show skin-tone plaster matching, soft shadow, full wound coverage, and click <strong>Download result</strong>.</li>
-            <li><strong>Show tricky cases:</strong> Run <code>laseration_4.png</code> (2 separate band-aids), <code>burns_2.png</code> (blurry/dark enhancement + 2 spots), and <code>normal_48.png</code> (healthy skin rejected in &lt;1s).</li>
-            <li><strong>Scroll to My Approach &amp; Test Report:</strong> Briefly show the honest numbers and Known Limits.</li>
-          </ol>
-        </div>
-      </div>
-    </section>
 
     <footer class="floc-footer">
       Demo build by Manthan Kadam — test images from the public Apache-2.0 <code>rupeshsah/wound</code> dataset
