@@ -959,11 +959,11 @@ async function runDetection({ workRGBA, w, h, samScale, encW, encH }) {
         cand.edgePixels > 5 ||
         cand.marginTouches > 25 ||
         cand.ringSkinRatio < 0.72 ||
-        cand.area < 0.005 * nPix ||
-        cand.mL < 35.0 ||
-        cand.deltaA < 7.5 ||
-        cand.peakDeltaA < 11.0 ||
-        cand.score < topScore * 0.48
+        cand.area < 0.0014 * nPix ||
+        cand.mL < 32.0 ||
+        cand.deltaA < 8.5 ||
+        cand.peakDeltaA < 13.0 ||
+        cand.score < topScore * 0.42
       ) {
         continue;
       }
@@ -1008,6 +1008,58 @@ async function runDetection({ workRGBA, w, h, samScale, encW, encH }) {
       if (tooClose) continue;
     }
     selectedWounds.push(rec);
+  }
+
+  // Secondary small-spot pass: if MobileSAM found 1 primary wound, check for a distinct
+  // small bright-red secondary spot (<0.12% image area, too small for SAM's mask decoder)
+  if (selectedWounds.length >= 1 && selectedWounds.length < 3) {
+    const spotMask = new Uint8Array(nPix);
+    for (let i = 0; i < nPix; i++) {
+      if (closedSkin[i] && labA[i] - blurA[i] >= 11.5) spotMask[i] = 1;
+    }
+    const spots = splitDistinctComponents(spotMask, w, h, 45);
+    const mPad = Math.max(20, Math.floor(0.06 * Math.min(w, h)));
+    for (const sp of spots) {
+      if (selectedWounds.length >= 3) break;
+      if (sp.area > 0.10 * nPix) continue;
+
+      let maxDiff = 0;
+      let touchesMargin = false;
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const i = y * w + x;
+          if (!sp.mask[i]) continue;
+          const d = labA[i] - blurA[i];
+          if (d > maxDiff) maxDiff = d;
+          if (x < mPad || x >= w - mPad || y < mPad || y >= h - mPad) touchesMargin = true;
+        }
+      }
+      if (touchesMargin || maxDiff < 16.0) continue;
+
+      const dilSpot = dilateBox(sp.mask, w, h, 2);
+      const rec = buildWoundRecord(
+        dilSpot,
+        null,
+        "Lab Secondary-Spot Fallback",
+        w,
+        h,
+        workRGBA,
+        closedSkin,
+        labL,
+        labA,
+        150,
+        138
+      );
+      if (!rec) continue;
+
+      const [bx, by, bw, bh] = rec.bbox;
+      const pad = 22;
+      const tooClose = selectedWounds.some((kept) => {
+        const [kx, ky, kw, kh] = kept.bbox;
+        return !(bx + bw + pad < kx || kx + kw + pad < bx || by + bh + pad < ky || ky + kh + pad < by);
+      });
+      if (!tooClose) selectedWounds.push(rec);
+    }
   }
 
   let fallbackReason = null;
