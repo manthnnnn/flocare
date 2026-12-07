@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.Python
+*.zip
+sample_uploads/
+.DS_Store
+Thumbs.db
