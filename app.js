@@ -656,9 +656,14 @@ baRange.addEventListener("input", () => {
 
 // ---------- Image Selection & Detection ----------
 
+let selectSeq = 0;
+
 async function selectImage(src, name, varianceLabel) {
+  const mySeq = ++selectSeq;
   activeFileName = name;
   activeVariance = varianceLabel || "User uploaded arm photo";
+  activeSourceImg = null;
+  detectBtn.disabled = true;
   selectedName.textContent = name;
   selectedVariance.textContent = activeVariance;
   previewImg.src = src;
@@ -666,8 +671,12 @@ async function selectImage(src, name, varianceLabel) {
   resultsSection.classList.add("hidden");
   downloadConfirm.classList.add("hidden");
   setPhotoOverlay(false);
+  statusPill.textContent = `Loading ${name}…`;
+  const img = await loadImage(src);
+  if (mySeq !== selectSeq) return;
+  activeSourceImg = img;
+  if (!isDetecting) detectBtn.disabled = false;
   statusPill.textContent = `Selected: ${name} — click Detect & Apply Band-Aid to run.`;
-  activeSourceImg = await loadImage(src);
 }
 
 sampleGrid.addEventListener("click", async (e) => {
