@@ -13,7 +13,7 @@
         <div>
           <h1 class="floc-title"><span class="floc-accent">FlocCare</span> — Wound Care Assistant</h1>
           <p class="floc-subtitle">
-            Detects a wound on an arm photo using MobileSAM (WebAssembly neural network) and blends a skin-matched, angled band-aid over it.
+            Detects wounds on arm photos using MobileSAM (WebAssembly neural network) and blends skin-matched, angled band-aids over each wound.
           </p>
         </div>
         <nav class="quick-nav" aria-label="Page sections">
@@ -25,7 +25,7 @@
       </div>
     </header>
 
-    <!-- Model Preload & Progress Bar -->
+    <!-- Model Preload Banner -->
     <section class="model-banner" id="modelBanner" aria-live="polite">
       <div class="model-banner-row">
         <span class="model-dot" id="modelDot"></span>
@@ -47,69 +47,79 @@
             <span class="dropzone-title">Upload arm photo</span>
             <span class="dropzone-hint">Click to browse or drag &amp; drop PNG / JPG / WEBP</span>
           </label>
+
+          <div class="action-row">
+            <button type="button" id="detectBtn" class="primary-btn">Detect &amp; Apply Band-Aid</button>
+            <div class="status-pill" id="statusPill">Selected: abrasions_14.png — click Detect &amp; Apply Band-Aid to run.</div>
+          </div>
         </div>
 
         <div class="input-card">
-          <h2>2. Or pick from the 6-variance test gallery</h2>
+          <h2>2. Or pick from the tricky 6-variance test gallery</h2>
           <div class="sample-grid" id="sampleGrid">
             <button type="button" class="sample-btn active" data-src="test_images/abrasions_14.png" data-name="abrasions_14.png">
-              <span class="sample-name">abrasions_14.png</span>
-              <span class="sample-var">Light-medium skin • Bright daylight • Medium • Horizontal arm</span>
-            </button>
-            <button type="button" class="sample-btn" data-src="test_images/abrasions_157.png" data-name="abrasions_157.png">
-              <span class="sample-name">abrasions_157.png</span>
-              <span class="sample-var">Dark brown skin • Indoor flash/shadow • Small-medium • Vertical</span>
+              <span class="sample-name">abrasions_14.png <em class="tag-pill">Light skin</em></span>
+              <span class="sample-var">Light skin scrape • Bright daylight • Horizontal arm</span>
             </button>
             <button type="button" class="sample-btn" data-src="test_images/abrasions_20.png" data-name="abrasions_20.png">
-              <span class="sample-name">abrasions_20.png</span>
-              <span class="sample-var">Tan skin • Dim warm indoor • Large abrasion • Diagonal arm</span>
-            </button>
-            <button type="button" class="sample-btn" data-src="test_images/laseration_54.png" data-name="laseration_54.png">
-              <span class="sample-name">laseration_54.png</span>
-              <span class="sample-var">Fair skin • Bright soft indoor • Thin forked cut • Diagonal limb</span>
+              <span class="sample-name">abrasions_20.png <em class="tag-pill">Medium skin</em></span>
+              <span class="sample-var">Medium-tan abrasion • Dim warm indoor • Large diagonal</span>
             </button>
             <button type="button" class="sample-btn" data-src="test_images/cut_56.png" data-name="cut_56.png">
-              <span class="sample-name">cut_56.png</span>
-              <span class="sample-var">Very dark brown skin • Angled dim light • Small cut • Slight tilt</span>
+              <span class="sample-name">cut_56.png <em class="tag-pill">Very dark skin</em></span>
+              <span class="sample-var">Very dark brown skin cut • Angled dim light • Small tilt</span>
             </button>
-            <button type="button" class="sample-btn" data-src="test_images/laseration_39.png" data-name="laseration_39.png">
-              <span class="sample-name">laseration_39.png</span>
-              <span class="sample-var">Medium skin • Warm yellow lighting • Small linear cut • Horizontal</span>
+            <button type="button" class="sample-btn" data-src="test_images/laseration_4.png" data-name="laseration_4.png">
+              <span class="sample-name">laseration_4.png <em class="tag-pill tag-tricky">2 wounds</em></span>
+              <span class="sample-var">Tricky: Two separate forearm lacerations • Daylight</span>
+            </button>
+            <button type="button" class="sample-btn" data-src="test_images/burns_2.png" data-name="burns_2.png">
+              <span class="sample-name">burns_2.png <em class="tag-pill tag-tricky">Blurry/dark</em></span>
+              <span class="sample-var">Tricky: Blurry, dim cool-lit forearm wound</span>
+            </button>
+            <button type="button" class="sample-btn" data-src="test_images/normal_48.png" data-name="normal_48.png">
+              <span class="sample-name">normal_48.png <em class="tag-pill tag-safe">No wound</em></span>
+              <span class="sample-var">Tricky: Healthy skin (no wound) — must reject</span>
             </button>
           </div>
         </div>
       </section>
 
-      <section class="action-row">
-        <button type="button" id="detectBtn" class="primary-btn">Detect &amp; Apply Band-Aid</button>
-        <div class="status-pill" id="statusPill">Selected: abrasions_14.png — click Detect &amp; Apply Band-Aid to run.</div>
-      </section>
-
-      <section class="preview-box" id="previewSection">
-        <p class="preview-caption" id="previewCaption">
-          Selected image: <strong id="selectedName">abrasions_14.png</strong> (<span id="selectedVariance">Light-medium skin • Bright daylight • Medium • Horizontal arm</span>)
-        </p>
-        <img id="previewImg" src="test_images/abrasions_14.png" alt="Selected arm photo preview" />
-      </section>
-
-      <!-- Results Area -->
-      <section class="results-section hidden" id="resultsSection">
-        <hr class="divider" />
-        <h2 class="results-heading">Interactive Before / After Comparison</h2>
-
-        <div class="warning-banner hidden" id="notFoundBanner">
-          No wound could be detected on this image. Please try a clearer, well-lit arm photo.
+      <!-- Live Photo Stage (shows preview AND live progress directly on the photo) -->
+      <section class="stage-grid" id="stageSection">
+        <div class="preview-card" id="previewSection">
+          <p class="preview-caption" id="previewCaption">
+            Selected: <strong id="selectedName">abrasions_14.png</strong> (<span id="selectedVariance">Light skin scrape • Bright daylight • Horizontal arm</span>)
+          </p>
+          <div class="photo-frame" id="photoFrame">
+            <img id="previewImg" src="test_images/abrasions_14.png" alt="Selected arm photo preview" />
+            <div class="photo-progress-overlay hidden" id="photoProgressOverlay" aria-live="polite">
+              <div class="overlay-card">
+                <div class="overlay-pct" id="overlayPct">0%</div>
+                <div class="overlay-step" id="overlayStep">Reading photo…</div>
+                <div class="overlay-bar-track">
+                  <div class="overlay-bar-fill" id="overlayBarFill" style="width: 0%;"></div>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
 
-        <!-- Interactive Slider -->
-        <div class="slider-wrapper" id="sliderWrapper">
+        <!-- Interactive Slider Right Beside Preview on Wide Screens -->
+        <div class="slider-card hidden" id="sliderWrapper">
+          <div class="slider-top-row">
+            <h2 class="results-heading">Before / After Comparison</h2>
+            <span class="slider-scale-badge">0 = Original &nbsp;|&nbsp; 100 = After</span>
+          </div>
           <div class="ba-compare" id="baCompare" style="--pos: 50%;">
-            <canvas id="sliderAfterCanvas"></canvas>
-            <div class="ba-before-wrap" id="baBeforeWrap">
-              <canvas id="sliderBeforeCanvas"></canvas>
+            <!-- Bottom layer: Original -->
+            <canvas id="sliderBeforeCanvas"></canvas>
+            <!-- Top clipped layer: After (Band-Aid Applied) -->
+            <div class="ba-after-wrap" id="baAfterWrap">
+              <canvas id="sliderAfterCanvas"></canvas>
             </div>
             <span class="ba-tag ba-tag-left">Original</span>
-            <span class="ba-tag ba-tag-right">Band-Aid Applied</span>
+            <span class="ba-tag ba-tag-right">After</span>
             <div class="ba-divider" id="baDivider" aria-hidden="true">
               <div class="ba-knob">&#x2194;</div>
             </div>
@@ -120,11 +130,21 @@
               min="0"
               max="100"
               value="50"
-              aria-label="Slide to compare Original and Band-Aid Applied"
+              aria-label="Slide from 0 Original to 100 After"
             />
           </div>
-          <p class="slider-hint">Drag the slider left or right to compare the original wound and the blended band-aid.</p>
+          <div class="slider-ends">
+            <span><strong>0</strong> — Original</span>
+            <span id="sliderCurrentVal">50% After</span>
+            <span><strong>100</strong> — After</span>
+          </div>
         </div>
+      </section>
+
+      <!-- Results Breakdown & Details -->
+      <section class="results-section hidden" id="resultsSection">
+        <div class="warning-banner hidden" id="notFoundBanner"></div>
+        <div class="info-banner hidden" id="multiWoundBanner"></div>
 
         <h3 class="panels-subheading">Step-by-Step Visual Breakdown</h3>
         <div class="panels-grid" id="panelsGrid">
@@ -134,7 +154,7 @@
           </figure>
           <figure class="panel-card">
             <canvas id="canvasDebug"></canvas>
-            <figcaption>2. Tightened Neural Mask &amp; Box</figcaption>
+            <figcaption>2. Detected Wound Mask &amp; Box</figcaption>
           </figure>
           <figure class="panel-card">
             <canvas id="canvasResult"></canvas>
@@ -154,57 +174,53 @@
       </section>
     </main>
 
-    <!-- Add 1: My Approach (150-300 words, honest first person) -->
+    <!-- My Approach (150-300 words, honest first person) -->
     <section class="content-section" id="approachSection">
       <hr class="divider" />
       <h2>My Approach</h2>
       <div class="prose-card">
         <p>
-          I built FlocCare to solve a practical computer-vision problem: automatically locate an uncovered wound on an arm photo and place a realistic band-aid over it directly in the browser.
+          I built FlocCare to automatically detect uncovered wounds on arm photos and place realistic band-aids over them directly in the browser.
         </p>
         <p>
-          For detection, I use <strong>MobileSAM</strong> (a distilled ViT-Tiny version of Meta's Segment Anything Model exported to ONNX and running in a Web Worker via WebAssembly), rather than relying on simple colour thresholding. MobileSAM computes image embeddings once and decodes candidate masks from skin-interior contrast peaks and grid points. A documented scoring rule picks the mask sitting inside surrounding healthy skin that shows the strongest CIE Lab redness and lightness contrast, while tightening away surrounding healthy-skin halos. A simple Lab colour contour fallback runs only if MobileSAM finds nothing.
+          For detection, I run <strong>MobileSAM</strong> (a distilled ViT-Tiny version of Meta's Segment Anything Model exported to ONNX) inside a non-blocking Web Worker using WebAssembly. Before inference, dark or low-contrast photos are lightly enhanced on a working copy. MobileSAM encodes the image once and decodes masks from redness peaks and skin grid points. A documented scoring rule picks non-overlapping wound masks inside surrounding healthy skin that show strong CIE Lab redness contrast, supporting multiple wounds per image and trimming healthy-skin halos. If MobileSAM finds nothing, a hysteresis Lab region-growing fallback runs and is clearly labelled.
         </p>
         <p>
-          From the tightened mask, I compute the wound's oriented bounding box, centre, length, width, and orientation angle using principal component analysis. I then generate a textured band-aid from a transparent asset, tint it toward the sampled skin colour around the wound so it blends naturally across light and dark skin tones, soften its edges with feathered transparency, transfer subtle underlying skin texture, add a soft shadow, and size it to cover the full wound.
+          From each wound mask, principal component analysis computes the oriented bounding box, centre, size, and angle. I tint the transparent band-aid asset closely toward the sampled surrounding skin colour so it matches light to very dark skin tones, soften the outer edges, transfer subtle skin texture, add a soft drop shadow, and verify full coverage so no wound pokes out.
         </p>
         <p>
-          I tested the pipeline across six real wound photos from the public Apache-2.0 <code>rupeshsah/wound</code> dataset covering diverse skin tones, lighting, wound sizes, and angles. One honest limitation is that MobileSAM is zero-shot (not trained on hospital wound-mask pairs), so wide diffuse erythema can still expand the mask or tiny faint scratches can be missed; fine-tuning a lightweight wound segmentation head would improve this next.
+          I tested this across six gallery variances and unseen real wound photos from the public Apache-2.0 <code>rupeshsah/wound</code> dataset. An honest limit is that zero-shot MobileSAM can miss very blurry wounds (falling back to colour growing) and takes several seconds per CPU run; fine-tuning a wound-specific decoder head would improve accuracy and speed next.
         </p>
       </div>
     </section>
 
-    <!-- Add 2: Test Report (REAL results only) -->
+    <!-- Test Report (REAL results only) -->
     <section class="content-section" id="testReportSection">
       <hr class="divider" />
       <h2>Test Report</h2>
       <p class="section-lead">
-        All rows below record real runs of this exact browser Web Worker pipeline on the 6 test images from the public Apache-2.0 <code>rupeshsah/wound</code> dataset (single-threaded WebAssembly in headless Chromium, warm cached model). Note that IoU shown below is MobileSAM's own predicted confidence, <em>not</em> measured ground-truth accuracy.
+        Real results recorded from running this exact Web Worker pipeline in headless Chromium across all 6 tricky gallery images and 5 unseen held-out images from <code>rupeshsah/wound</code> (Apache-2.0). IoU values are MobileSAM's internal predicted confidence, <em>not</em> measured ground-truth accuracy.
       </p>
       <div class="table-wrap">
         <table class="report-table" id="reportTable">
           <thead>
             <tr>
               <th>Image Name</th>
-              <th>Variance (Skin / Lighting / Size / Angle)</th>
+              <th>Set &amp; Variance (Skin / Lighting / Size / Angle)</th>
               <th>Wound Found</th>
               <th>Detection Time</th>
-              <th>Model's Predicted Confidence (Not Measured Accuracy)</th>
+              <th>Method &amp; Predicted Confidence (Not Measured Accuracy)</th>
               <th>Overlay Quality</th>
               <th>Notes</th>
             </tr>
           </thead>
-          <tbody id="reportTableBody">
-            <!-- Populated from verified test run results -->
-          </tbody>
+          <tbody id="reportTableBody"></tbody>
         </table>
       </div>
-      <div class="summary-card" id="reportSummary">
-        <!-- Populated from verified test run results -->
-      </div>
+      <div class="summary-card" id="reportSummary"></div>
     </section>
 
-    <!-- Add 3: Demo Video Section -->
+    <!-- Demo Video Section -->
     <section class="content-section" id="demoVideoSection">
       <hr class="divider" />
       <h2>Demo Video</h2>
@@ -220,17 +236,17 @@
         </div>
         <div class="video-embed-box" id="videoEmbedBox">
           <div class="video-placeholder" id="videoPlaceholder">
-            <strong>Paste your demo video link here</strong> to preview it directly on the page.
+            <strong>Paste your demo video link here</strong> (e.g. YouTube, Loom, Google Drive, or MP4) and click <strong>Load Video</strong> to watch it directly on this page.
           </div>
         </div>
         <div class="checklist-box">
           <h3>One-Take Recording Checklist</h3>
           <ol>
-            <li><strong>Open the app:</strong> Show the preloaded status ("MobileSAM ready") so detection runs smoothly without waiting.</li>
-            <li><strong>Upload / pick image 1:</strong> Choose <code>abrasions_14.png</code> (or upload a photo), click <strong>Detect &amp; Apply Band-Aid</strong>, and point out the non-freezing progress %.</li>
-            <li><strong>Show before/after slider:</strong> Drag the interactive slider across the wound and point out the 3 visual panels + honest details card.</li>
-            <li><strong>Repeat for image 2 (darker skin):</strong> Run <code>abrasions_157.png</code> or <code>cut_56.png</code>, drag the slider to show skin-tone matching, and click <strong>Download result</strong> to show the confirmation.</li>
-            <li><strong>Show variances &amp; test report:</strong> Scroll through the 6-image variance gallery, <strong>My Approach</strong>, and the <strong>Test Report</strong> table.</li>
+            <li><strong>Open the app:</strong> Show the preloaded banner ("MobileSAM ready — 100%") and the full-width layout.</li>
+            <li><strong>Run image 1 (<code>abrasions_14.png</code>):</strong> Click <strong>Detect &amp; Apply Band-Aid</strong>, point out the live % progress right on the photo, then drag the <strong>0 Original → 100 After</strong> slider.</li>
+            <li><strong>Run image 2 (<code>cut_56.png</code> — very dark skin):</strong> Show skin-tone plaster matching, soft shadow, full wound coverage, and click <strong>Download result</strong>.</li>
+            <li><strong>Show tricky cases:</strong> Run <code>laseration_4.png</code> (2 wounds covered with 2 band-aids), <code>burns_2.png</code> (blurry/dark enhancement), and <code>normal_48.png</code> (healthy skin rejected cleanly).</li>
+            <li><strong>Scroll to My Approach &amp; Test Report:</strong> Briefly show the honest numbers and Known Limits.</li>
           </ol>
         </div>
       </div>
