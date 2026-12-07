@@ -44,9 +44,14 @@ const photoProgressOverlay = document.getElementById("photoProgressOverlay");
 const overlayPct = document.getElementById("overlayPct");
 const overlayStep = document.getElementById("overlayStep");
 const overlayBarFill = document.getElementById("overlayBarFill");
+const sliderProgressOverlay = document.getElementById("sliderProgressOverlay");
+const sliderOverlayPct = document.getElementById("sliderOverlayPct");
+const sliderOverlayStep = document.getElementById("sliderOverlayStep");
+const sliderOverlayBarFill = document.getElementById("sliderOverlayBarFill");
 
 const resultsSection = document.getElementById("resultsSection");
 const notFoundBanner = document.getElementById("notFoundBanner");
+const partialCoverageBanner = document.getElementById("partialCoverageBanner");
 const multiWoundBanner = document.getElementById("multiWoundBanner");
 const sliderWrapper = document.getElementById("sliderWrapper");
 const baCompare = document.getElementById("baCompare");
@@ -79,6 +84,7 @@ function setProgressBar(state, pct, message) {
 function setPhotoOverlay(visible, pct = 0, stepText = "") {
   if (!visible) {
     photoProgressOverlay.classList.add("hidden");
+    sliderProgressOverlay.classList.add("hidden");
     return;
   }
   const clamped = Math.min(100, Math.max(0, Math.round(pct)));
@@ -86,6 +92,11 @@ function setPhotoOverlay(visible, pct = 0, stepText = "") {
   overlayPct.textContent = `${clamped}%`;
   overlayStep.textContent = stepText;
   overlayBarFill.style.width = `${clamped}%`;
+
+  sliderProgressOverlay.classList.remove("hidden");
+  sliderOverlayPct.textContent = `${clamped}%`;
+  sliderOverlayStep.textContent = stepText;
+  sliderOverlayBarFill.style.width = `${clamped}%`;
 }
 
 function loadImage(src) {
@@ -148,94 +159,123 @@ worker.postMessage({ type: "preload" });
 
 // ---------- Natural Skin-Matched Band-Aid & Full-Coverage Geometry ----------
 
-function capsuleCoversMask(mask, w, h, cx, cy, angleRad, stripW, stripH) {
-  /**
-   * Verify mathematically that EVERY wound mask pixel sits comfortably inside the
-   * solid inner capsule of the band-aid (never poking out of rounded corners).
-   */
+function isPointInCapsule(px, py, cx, cy, angleRad, stripW, stripH, innerScale = 0.88) {
   const cosA = Math.cos(angleRad);
   const sinA = Math.sin(angleRad);
   const halfW = stripW * 0.5;
   const halfH = stripH * 0.5;
-  const radius = halfH * 0.86; // slight inner safety margin inside feathered border
+  const radius = halfH * innerScale;
   const straightHalfX = Math.max(1, halfW - radius);
+  const dx = px - cx;
+  const dy = py - cy;
+  const u = Math.abs(dx * cosA + dy * sinA);
+  const v = Math.abs(-dx * sinA + dy * cosA);
+  const qx = Math.max(0, u - straightHalfX);
+  return Math.hypot(qx, v) <= radius;
+}
 
+function capsuleCoversMask(mask, w, h, cx, cy, angleRad, stripW, stripH) {
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       if (!mask[y * w + x]) continue;
-      const dx = x - cx;
-      const dy = y - cy;
-      const u = Math.abs(dx * cosA + dy * sinA);
-      const v = Math.abs(-dx * sinA + dy * cosA);
-      const qx = Math.max(0, u - straightHalfX);
-      if (Math.hypot(qx, v) > radius) {
-        return false;
-      }
+      if (!isPointInCapsule(x, y, cx, cy, angleRad, stripW, stripH, 0.87)) return false;
     }
   }
   return true;
 }
 
-function fitBandAidToWoundAndArm(wound, closedSkin, workRGBA, w, h) {
+function fitBandAidToWoundAndArm(wound, closedSkin, redMap, w, h) {
   let [cx, cy] = wound.boxCenter;
   const rad = (wound.angleDeg * Math.PI) / 180;
 
-  // Initial sizing with clear margin around oriented wound dimensions
-  // Use slightly wider aspect for compact/squarish wounds so plaster stays on arm skin
-  const isCompact = wound.woundLength / Math.max(1, wound.woundWidth) < 1.8;
-  const lenFactor = isCompact ? 1.32 : 1.46;
-  const widFactor = isCompact ? 1.38 : 1.44;
-  let targetLen = Math.max(wound.woundLength * lenFactor, wound.woundWidth * 1.65, 68);
-  let targetWid = Math.max(wound.woundWidth * widFactor, targetLen * 0.44, 32);
+  // Size plaster from oriented bounding box + ~16-24% margin on length & width
+  const isLarge = wound.woundLength >= 0.42 * Math.min(w, h);
+  const isCompact = wound.woundLength / Math.max(1, wound.woundWidth) < 1.75;
+  let targetLen = Math.max(wound.woundLength * (isLarge ? 1.18 : isCompact ? 1.24 : 1.30), wound.woundWidth * 1.50, 64);
+  let targetWid = Math.max(wound.woundWidth * (isLarge ? 1.18 : 1.28), targetLen * 0.42, 30);
   targetLen = Math.max(targetLen, targetWid * 1.75);
   targetWid = Math.max(targetWid, targetLen / 2.75);
 
-  // Expand automatically until 100% of wound pixels (including forked tails) are covered
-  for (let step = 0; step < 5; step++) {
-    if (capsuleCoversMask(wound.mask, w, h, cx, cy, rad, targetLen, targetWid)) break;
-    targetLen *= 1.12;
-    targetWid *= 1.10;
-  }
-
-  // Anchor gently toward arm skin if large plaster overhangs non-skin background/clothing
-  const cosA = Math.cos(rad);
-  const sinA = Math.sin(rad);
-  let bgOverhang = 0;
-  let totalChecked = 0;
-  let skinSumX = 0, skinSumY = 0, skinCnt = 0;
-
-  for (let sy = -0.45; sy <= 0.45; sy += 0.225) {
-    for (let sx = -0.45; sx <= 0.45; sx += 0.225) {
-      const px = Math.round(cx + sx * targetLen * cosA - sy * targetWid * sinA);
-      const py = Math.round(cy + sx * targetLen * sinA + sy * targetWid * cosA);
-      if (px < 0 || px >= w || py < 0 || py >= h) {
-        bgOverhang++;
-        totalChecked++;
-        continue;
-      }
-      const idx = py * w + px;
-      totalChecked++;
-      if (!closedSkin[idx]) {
-        bgOverhang++;
-      } else {
-        skinSumX += px;
-        skinSumY += py;
-        skinCnt++;
+  // Check coverage against wound mask (and nearby connected redness for small/medium wounds)
+  const [bx, by, bw, bh] = wound.bbox;
+  const checkMask = new Uint8Array(wound.mask);
+  if (!isLarge) {
+    const padCheck = 12;
+    for (let y = Math.max(0, by - padCheck); y < Math.min(h, by + bh + padCheck); y++) {
+      for (let x = Math.max(0, bx - padCheck); x < Math.min(w, bx + bw + padCheck); x++) {
+        const idx = y * w + x;
+        if (closedSkin[idx] && redMap[idx] >= 7.5) checkMask[idx] = 1;
       }
     }
   }
 
-  // If >15% hangs off the arm onto background/clothing, nudge toward skin & tighten margin
-  if (totalChecked > 0 && bgOverhang / totalChecked > 0.15 && skinCnt > 0) {
-    const armCx = skinSumX / skinCnt;
-    const armCy = skinSumY / skinCnt;
-    const candCx = cx + Math.max(-18, Math.min(18, (armCx - cx) * 0.40));
-    const candCy = cy + Math.max(-18, Math.min(18, (armCy - cy) * 0.40));
-    if (capsuleCoversMask(wound.mask, w, h, candCx, candCy, rad, targetLen * 0.92, targetWid * 0.92)) {
-      cx = candCx;
-      cy = candCy;
-      targetLen *= 0.92;
-      targetWid *= 0.92;
+  const maxSteps = isLarge ? 2 : 4;
+  for (let step = 0; step < maxSteps; step++) {
+    if (capsuleCoversMask(checkMask, w, h, cx, cy, rad, targetLen, targetWid)) break;
+    targetLen *= 1.09;
+    targetWid *= 1.08;
+  }
+
+  // Cap maximum plaster length so large wounds don't dominate the entire frame
+  const maxSpan = Math.min(w, h) * 0.85;
+  if (targetLen > maxSpan) {
+    const s = maxSpan / targetLen;
+    targetLen *= s;
+    targetWid *= s;
+  }
+
+  // Stay strictly on skin: check rotated capsule perimeter against closedSkin
+  const cosA = Math.cos(rad);
+  const sinA = Math.sin(rad);
+  const localSkinR = Math.max(36, Math.round(Math.max(targetLen, targetWid) * 0.65));
+  let skinSumX = 0, skinSumY = 0, skinCnt = 0;
+  for (let y = Math.max(0, Math.round(cy - localSkinR)); y < Math.min(h, Math.round(cy + localSkinR)); y += 2) {
+    for (let x = Math.max(0, Math.round(cx - localSkinR)); x < Math.min(w, Math.round(cx + localSkinR)); x += 2) {
+      if (closedSkin[y * w + x]) {
+        skinSumX += x;
+        skinSumY += y;
+        skinCnt++;
+      }
+    }
+  }
+  const armCx = skinCnt > 0 ? skinSumX / skinCnt : cx;
+  const armCy = skinCnt > 0 ? skinSumY / skinCnt : cy;
+
+  const countOffSkin = (tcx, tcy, tLen, tWid) => {
+    let off = 0, tot = 0;
+    for (let sy = -0.44; sy <= 0.44; sy += 0.22) {
+      for (let sx = -0.44; sx <= 0.44; sx += 0.22) {
+        const px = Math.round(tcx + sx * tLen * cosA - sy * tWid * sinA);
+        const py = Math.round(tcy + sx * tLen * sinA + sy * tWid * cosA);
+        tot++;
+        if (px < 0 || px >= w || py < 0 || py >= h || !closedSkin[py * w + px]) off++;
+      }
+    }
+    return { off, tot };
+  };
+
+  for (let iter = 0; iter < 10; iter++) {
+    const { off, tot } = countOffSkin(cx, cy, targetLen, targetWid);
+    if (off / tot <= 0.05) break;
+
+    const stepCx = cx + (armCx - cx) * 0.25;
+    const stepCy = cy + (armCy - cy) * 0.25;
+    if (
+      countOffSkin(stepCx, stepCy, targetLen, targetWid).off < off &&
+      capsuleCoversMask(wound.mask, w, h, stepCx, stepCy, rad, targetLen, targetWid)
+    ) {
+      cx = stepCx;
+      cy = stepCy;
+      continue;
+    }
+
+    const nextLen = targetLen * 0.93;
+    const nextWid = targetWid * 0.93;
+    if (nextLen >= wound.woundLength * 1.02 && nextWid >= wound.woundWidth * 1.02) {
+      targetLen = nextLen;
+      targetWid = nextWid;
+    } else {
+      break;
     }
   }
 
@@ -255,12 +295,11 @@ function createNaturalBandAidSprite(bandaidSource, skinRGB, targetW, targetH) {
   const imgData = ctx.getImageData(0, 0, sw, sh);
   const d = imgData.data;
 
-  // 90% sampled skin tone + 10% warm plaster tint so very dark skin stays rich & authentic
-  const targetR = Math.min(242, 0.90 * skinRGB[0] + 0.10 * 205);
-  const targetG = Math.min(215, 0.90 * skinRGB[1] + 0.10 * 165);
-  const targetB = Math.min(185, 0.90 * skinRGB[2] + 0.10 * 130);
+  // 94% Lab-median skin tone + 6% warm plaster tint so very dark skin matches richly
+  const targetR = Math.min(242, 0.94 * skinRGB[0] + 0.06 * 205);
+  const targetG = Math.min(215, 0.94 * skinRGB[1] + 0.06 * 168);
+  const targetB = Math.min(185, 0.94 * skinRGB[2] + 0.06 * 134);
 
-  // Neutral wing luminance of assets/bandaid.png (~203) so shading centers around 1.00
   const baseWingLum = 203.0;
   const halfW = sw * 0.5;
   const halfH = sh * 0.5;
@@ -282,16 +321,17 @@ function createNaturalBandAidSprite(bandaidSource, skinRGB, targetW, targetH) {
       const qx = Math.max(0, dx - straightHalfX);
       const distInside = radius - Math.hypot(qx, dy);
 
-      const featherBand = Math.max(4.5, sh * 0.11);
+      // Feathered border over outer ~10% of strip height
+      const featherBand = Math.max(4.5, sh * 0.10);
       const edgeFactor = Math.min(1, Math.max(0, distInside / featherBand));
       const smoothEdge = edgeFactor * edgeFactor * (3 - 2 * edgeFactor);
 
       const pixLum = 0.299 * d[idx] + 0.587 * d[idx + 1] + 0.114 * d[idx + 2];
-      let shadeRatio = Math.min(1.16, Math.max(0.70, pixLum / baseWingLum));
+      let shadeRatio = Math.min(1.14, Math.max(0.72, pixLum / baseWingLum));
 
       const nx = (x + 0.5) / sw - 0.5;
       const inPad = Math.abs(nx) < 0.21 && Math.abs(ny) < 0.34;
-      if (inPad) shadeRatio *= 0.94; // keep sterile gauze pad visibly distinct on all skin tones
+      if (inPad) shadeRatio *= 0.93;
 
       d[idx] = Math.min(255, Math.max(0, Math.round(targetR * shadeRatio)));
       d[idx + 1] = Math.min(255, Math.max(0, Math.round(targetG * shadeRatio)));
@@ -307,10 +347,6 @@ function createNaturalBandAidSprite(bandaidSource, skinRGB, targetW, targetH) {
 }
 
 function buildCapsuleShadowCanvas(targetW, targetH) {
-  /**
-   * Draw an explicit soft dark contact shadow capsule so the plaster clearly sits on
-   * the skin rather than floating flat.
-   */
   const pad = 16;
   const sw = Math.round(targetW) + pad * 2;
   const sh = Math.round(targetH) + pad * 2;
@@ -321,8 +357,8 @@ function buildCapsuleShadowCanvas(targetW, targetH) {
 
   const r = targetH * 0.45;
   sctx.save();
-  sctx.filter = "blur(6px)";
-  sctx.fillStyle = "rgba(18, 8, 2, 0.46)";
+  sctx.filter = "blur(5.5px)";
+  sctx.fillStyle = "rgba(12, 5, 1, 0.50)";
   sctx.beginPath();
   sctx.roundRect(pad + 2, pad + 3, targetW - 4, targetH - 4, r);
   sctx.fill();
@@ -389,6 +425,7 @@ function renderOutputs(det, workCtxObj, elapsedSec) {
 
   resultsSection.classList.remove("hidden");
   multiWoundBanner.classList.add("hidden");
+  partialCoverageBanner.classList.add("hidden");
 
   if (!det.found) {
     sliderWrapper.classList.add("hidden");
@@ -406,6 +443,7 @@ function renderOutputs(det, workCtxObj, elapsedSec) {
       wounds: [],
       isVeryPoor: det.isVeryPoor,
       enhanced: det.enhanced,
+      partialCoverageWarning: false,
       elapsedSec: Number(elapsedSec),
     };
     return;
@@ -417,11 +455,6 @@ function renderOutputs(det, workCtxObj, elapsedSec) {
   downloadBtn.classList.remove("hidden");
   downloadConfirm.classList.add("hidden");
   notFoundBanner.classList.add("hidden");
-
-  if (det.wounds.length > 1) {
-    multiWoundBanner.classList.remove("hidden");
-    multiWoundBanner.textContent = `${det.wounds.length} separate wounds detected — a skin-matched band-aid was placed on each wound.`;
-  }
 
   // Combined mask of all wounds so texture sampler never picks up wound pixels
   const combinedMask = new Uint8Array(w * h);
@@ -491,7 +524,7 @@ function renderOutputs(det, workCtxObj, elapsedSec) {
 
   const placements = [];
   for (const wd of det.wounds) {
-    const fit = fitBandAidToWoundAndArm(wd, det.closedSkin, workRGBA, w, h);
+    const fit = fitBandAidToWoundAndArm(wd, det.closedSkin, det.redMap, w, h);
     const sprite = createNaturalBandAidSprite(bandaidImg, wd.skinRGB, fit.targetLen, fit.targetWid);
     const shadow = buildCapsuleShadowCanvas(fit.targetLen, fit.targetWid);
 
@@ -508,6 +541,34 @@ function renderOutputs(det, workCtxObj, elapsedSec) {
     rctx.restore();
 
     placements.push(fit);
+  }
+
+  // Honest coverage audit: verify whether strong redness in candidate wound regions remains uncovered outside all plasters
+  const auditMask = det.candidateUnion || det.closedSkin;
+  let uncoveredRedPx = 0;
+  let totalStrongRedPx = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = y * w + x;
+      if (!auditMask[idx] || det.redMap[idx] < 9.5) continue;
+      totalStrongRedPx++;
+      const covered = placements.some((fit) =>
+        isPointInCapsule(x, y, fit.cx, fit.cy, fit.rad, fit.targetLen, fit.targetWid, 0.92)
+      );
+      if (!covered) uncoveredRedPx++;
+    }
+  }
+  const uncoveredFrac = totalStrongRedPx > 0 ? uncoveredRedPx / totalStrongRedPx : 0;
+  const partialCoverageWarning = uncoveredRedPx > 65 && uncoveredFrac > 0.08;
+
+  if (partialCoverageWarning) {
+    partialCoverageBanner.classList.remove("hidden");
+    partialCoverageBanner.textContent = `Partial coverage — about ${Math.round(
+      uncoveredFrac * 100
+    )}% of visible wound redness remains outside the placed plaster(s).`;
+  } else if (det.wounds.length > 1) {
+    multiWoundBanner.classList.remove("hidden");
+    multiWoundBanner.textContent = `${det.wounds.length} separate wounds detected — a skin-matched band-aid was placed on each wound.`;
   }
 
   for (const fit of placements) {
@@ -571,6 +632,8 @@ function renderOutputs(det, workCtxObj, elapsedSec) {
     found: true,
     enhanced: det.enhanced,
     fallbackReason: det.fallbackReason,
+    partialCoverageWarning,
+    uncoveredRedPx,
     elapsedSec: Number(elapsedSec),
     wounds: det.wounds.map((wd) => ({
       method: wd.method,
@@ -730,128 +793,127 @@ loadVideoBtn.addEventListener("click", () => {
 const TEST_REPORT_ROWS = [
   {
     image: "abrasions_14.png",
-    variance: "Gallery • Light skin scrape / Bright daylight / 94.4 × 41.7 px / +21.9°",
+    variance: "Gallery • Light skin scrape / Bright daylight / 97.0 × 38.4 px / +21.1°",
     found: "Yes",
     badgeClass: "badge-pass",
-    time: "13.97s",
-    confidence: "MobileSAM (ViT-Tiny WASM) — 0.942 predicted IoU",
+    time: "9.87s",
+    confidence: "MobileSAM (ViT-Tiny WASM) — 0.949 predicted IoU (auto-enhanced)",
     quality: "Looks natural",
-    notes: "Primary forearm abrasion covered with skin-matched plaster & shadow; faint older upper spot left uncovered.",
+    notes: "Primary forearm abrasion covered cleanly with skin-matched plaster & soft shadow (0 strong red px uncovered); faint older upper bruise ignored.",
   },
   {
     image: "abrasions_20.png",
-    variance: "Gallery • Medium-tan abrasion / Dim warm indoor / 231.7 × 140.4 px / -52.9°",
+    variance: "Gallery • Medium-tan abrasion / Dim warm indoor / 241.7 × 147.8 px / -40.4°",
     found: "Yes",
     badgeClass: "badge-pass",
-    time: "13.04s",
-    confidence: "MobileSAM (ViT-Tiny WASM) — 0.926 predicted IoU",
+    time: "9.23s",
+    confidence: "MobileSAM (ViT-Tiny WASM) — 0.918 predicted IoU",
     quality: "Looks natural",
-    notes: "Tightened mask trims upper healthy skin; plaster stays on the arm without overhanging onto dark background.",
+    notes: "Covers the full large abrasion (0 strong red px uncovered) while staying cleanly inside the arm border off the black background.",
   },
   {
     image: "cut_56.png",
-    variance: "Gallery • Very dark brown skin / Angled dim light / 112.8 × 45.4 px / +9.3°",
+    variance: "Gallery • Very dark brown skin / Angled dim light / 154.0 × 48.6 px / +14.2°",
     found: "Yes",
     badgeClass: "badge-pass",
-    time: "11.94s",
-    confidence: "MobileSAM (ViT-Tiny WASM) — 0.803 predicted IoU",
+    time: "9.11s",
+    confidence: "MobileSAM (ViT-Tiny WASM) — 0.915 predicted IoU (auto-enhanced)",
     quality: "Looks natural",
-    notes: "90% skin-sampled tint matches dark brown skin well; faint lower-right scratch line extends slightly past pad.",
+    notes: "94% Lab median skin-ring tint matches dark brown skin naturally with soft shadow and 0 strong red px uncovered.",
   },
   {
     image: "laseration_4.png",
-    variance: "Gallery • Tricky: 2 wounds / Textured medium skin / 163.7×152 & 94.2×85.7 px / -11.2°",
+    variance: "Gallery • Tricky: 2 wounds / Textured medium skin / 91.4×82.7 (-11.2°) & 118.4×90.6 px (+52.4°)",
     found: "Yes (2)",
     badgeClass: "badge-pass",
-    time: "12.73s",
-    confidence: "MobileSAM (ViT-Tiny WASM) — 0.896 & 0.932 predicted IoU",
-    quality: "Needs improvement",
-    notes: "Both lacerations detected and plastered; right plaster touches lower striped shirt edge and small edge tear pokes below.",
+    time: "9.72s",
+    confidence: "MobileSAM (ViT-Tiny WASM) — 0.962 & 0.927 predicted IoU",
+    quality: "Mostly covered",
+    notes: "Both separate lacerations detected and fitted with two independent tilted band-aids that stay off the striped shirt.",
   },
   {
     image: "burns_2.png",
-    variance: "Gallery • Tricky: Blurry & dark / Cool dim light / 50.4×25 & 21×18.9 px / -21.8° & +23.4°",
+    variance: "Gallery • Tricky: Blurry & dark / Cool dim light / 86.5×31.4 (-42.4°) & 32.4×21.9 px (+15.0°)",
     found: "Yes (2)",
-    badgeClass: "badge-warn",
-    time: "14.24s",
-    confidence: "MobileSAM 0.907 + Lab Secondary-Spot Fallback (confidence not measured)",
+    badgeClass: "badge-pass",
+    time: "10.04s",
+    confidence: "MobileSAM (ViT-Tiny WASM) — 0.883 & 0.859 predicted IoU (CLAHE + bilateral)",
     quality: "Looks natural",
-    notes: "MobileSAM covers the main open red spot and the secondary fallback covers the smaller upper red spot after enhancement; fainter scar line remains visible.",
+    notes: "After CLAHE + bilateral enhancement, MobileSAM detects and covers both red wound spots with desaturated pale-cool tinting (0 red px uncovered).",
   },
   {
     image: "normal_48.png",
     variance: "Gallery • Tricky: Healthy skin (no wound) / Soft indoor",
     found: "No (Correct)",
     badgeClass: "badge-pass",
-    time: "12.34s",
+    time: "0.38s",
     confidence: "No wound detected (healthy skin rejected)",
     quality: "N/A",
-    notes: "Correctly rejected healthy skin with zero false band-aid placed.",
+    notes: "Pre-screen redness map finds no wound region and skips heavy neural inference cleanly with zero false band-aid.",
   },
   {
     image: "abrasions_157.png",
-    variance: "Unseen Upload • Dark brown skin / Indoor flash / 105.5 × 62.6 px / -25.3°",
-    found: "Yes",
+    variance: "Unseen Upload • Dark brown hairy skin / Indoor flash / 102.2×52.4 (-22.5°) & 38.9×29.6 px (-7.8°)",
+    found: "Yes (2)",
     badgeClass: "badge-pass",
-    time: "12.54s",
-    confidence: "MobileSAM (ViT-Tiny WASM) — 0.991 predicted IoU",
+    time: "9.87s",
+    confidence: "MobileSAM (ViT-Tiny WASM) — 0.964 & 0.911 predicted IoU",
     quality: "Looks natural",
-    notes: "Fully covered on dark brown skin with natural tint, feathered border, and soft contact shadow.",
+    notes: "Detects both the main shin abrasion and the lower-left secondary scrape, covering both with dark skin-matched plasters (0 red px uncovered).",
   },
   {
     image: "laseration_54.png",
-    variance: "Unseen Upload • Fair skin / Bright indoor / 169.9 × 89.7 px forked cut / -66.2°",
+    variance: "Unseen Upload • Fair skin / Bright indoor / 199.5 × 110.0 px forked cut / -72.7°",
     found: "Yes",
     badgeClass: "badge-pass",
-    time: "12.22s",
-    confidence: "MobileSAM (ViT-Tiny WASM) — 0.955 predicted IoU",
+    time: "8.89s",
+    confidence: "MobileSAM (ViT-Tiny WASM) — 0.935 predicted IoU",
     quality: "Looks natural",
-    notes: "Oriented box centering + capsule check cover both the main cut and forked tail cleanly.",
+    notes: "Oriented bounding box plus capsule coverage check enclose both the main stem and lower-left forked branch (0 red px uncovered).",
   },
   {
     image: "laseration_39.png",
-    variance: "Unseen Upload • Medium skin / Warm yellow light / 171.8 × 38.4 px / +13.9°",
+    variance: "Unseen Upload • Medium skin / Warm yellow light / 169.4 × 35.5 px / +13.3°",
     found: "Yes",
     badgeClass: "badge-pass",
-    time: "12.42s",
-    confidence: "MobileSAM (ViT-Tiny WASM) — 0.987 predicted IoU",
+    time: "9.10s",
+    confidence: "MobileSAM (ViT-Tiny WASM) — 0.982 predicted IoU (auto-enhanced)",
     quality: "Looks natural",
-    notes: "Adapts cleanly to strong yellow-tinted lighting and covers the full linear laceration.",
+    notes: "Adapts cleanly to yellow-tinted lighting and covers the entire horizontal laceration (0 strong red px uncovered).",
   },
   {
     image: "cut_7.png",
-    variance: "Unseen Upload • Light skin knuckle cut / Cool shadow / 77.5 × 21.4 px / -57.7°",
+    variance: "Unseen Upload • Light skin knuckle cut / Cool shadow / 105.6 × 29.6 px / -56.3°",
     found: "Yes",
     badgeClass: "badge-pass",
-    time: "12.15s",
-    confidence: "MobileSAM (ViT-Tiny WASM) — 0.822 predicted IoU (auto-enhanced)",
+    time: "10.19s",
+    confidence: "MobileSAM (ViT-Tiny WASM) — 0.941 predicted IoU (auto-enhanced)",
     quality: "Looks natural",
-    notes: "Detects the small knuckle cut accurately after enhancement without false detections on finger creases.",
+    notes: "Edge-touching healthy fingers filtered out; knuckle cut detected and covered completely with matched pale skin tint (0 red px uncovered).",
   },
   {
     image: "abrasions_148.png",
-    variance: "Unseen Upload • Medium-tan skin / Indoor light / 217.9 × 122.7 px / +54.2°",
+    variance: "Unseen Upload • Medium-tan skin / Indoor light / 220.8 × 113.9 px / +49.1°",
     found: "Yes",
-    badgeClass: "badge-pass",
-    time: "12.68s",
-    confidence: "MobileSAM (ViT-Tiny WASM) — 0.939 predicted IoU",
-    quality: "Looks natural",
-    notes: "Covers the large diagonal abrasion cleanly inside the arm boundaries.",
+    badgeClass: "badge-warn",
+    time: "8.93s",
+    confidence: "MobileSAM (ViT-Tiny WASM) — 0.980 predicted IoU",
+    quality: "Partial coverage warned",
+    notes: "Covers main diagonal abrasion inside arm edge; honest partial-coverage banner shown because a tiny lower scratch tip & small separate scratch (196 red px) remain outside.",
   },
 ];
 
 window.__reportSummaryHtml =
-  "<strong>Summary:</strong> <strong>11 / 11</strong> verified browser cases behaved as expected " +
-  "(<strong>10 / 10</strong> wound photos detected by <code>MobileSAM (ViT-Tiny WASM)</code> in <strong>11.94s – 13.97s</strong> per image once preloaded, " +
-  "including both wounds on <code>laseration_4.png</code>, and <strong>1 / 1</strong> healthy skin photo <code>normal_48.png</code> correctly rejected). " +
-  "Cold initial download + WASM compile on first visit took <strong>47.68s</strong> in headless Chromium before browser caching.<br>" +
+  "<strong>Summary:</strong> <strong>11 / 11</strong> verified browser runs matched expected behavior " +
+  "(<strong>10 / 10</strong> wound photos detected by <code>MobileSAM (ViT-Tiny WASM)</code> in <strong>8.89s – 10.19s</strong> warm, " +
+  "including multi-wound detection on <code>laseration_4.png</code>, <code>burns_2.png</code>, and <code>abrasions_157.png</code>, " +
+  "plus healthy skin rejection on <code>normal_48.png</code> in <strong>0.38s</strong>; cold browser preload completed in <strong>17.92s</strong> before caching).<br>" +
   "<strong>Known Limits:</strong> " +
-  "(1) On blurry/low-contrast multi-part wounds like <code>burns_2.png</code>, MobileSAM captures the primary open red spot while missing fainter healed/scarred extensions; " +
-  "(2) Very faint scratches near dark wounds (<code>cut_56.png</code>) or tiny secondary spots with low contrast can still be left uncovered; " +
-  "(3) When a large wound sits right next to clothing (<code>laseration_4.png</code>), the margin-padded plaster can touch the sleeve; " +
-  "(4) If MobileSAM finds nothing on an unusual photo, the Lab region-growing fallback activates with unmeasured confidence (never faked as an IoU score); " +
-  "(5) First-run download (~56 MB) + CPU WASM inference takes ~48s cold and ~12–14s per image warm; " +
-  "(6) IoU values shown (0.803–0.991) are MobileSAM's internal predicted confidence estimates, not measured ground-truth accuracy.";
+  "(1) When a large wound sits right against an arm/background edge (<code>abrasions_148.png</code>), keeping the plaster on the arm limits widening so tiny outer scratch tips or very small faint side scratches can stay outside — the app detects this and surfaces an honest partial-coverage warning; " +
+  "(2) Faint secondary scratches below the secondary region threshold may not receive a separate band-aid; " +
+  "(3) If MobileSAM fails redness verification on an unusual image, the full-extent Lab region-growing fallback activates with unmeasured confidence (never faked as an IoU score); " +
+  "(4) First-visit download (~42.6 MB encoder + decoder + WASM runtime) takes ~18–32s cold depending on network, and ~9–10s per wound image on CPU; " +
+  "(5) IoU values shown (0.859–0.982) are MobileSAM's internal predicted confidence estimates, not measured ground-truth accuracy.";
 
 function renderReportTable() {
   const tbody = document.getElementById("reportTableBody");

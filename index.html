@@ -132,6 +132,15 @@
               value="50"
               aria-label="Slide from 0 Original to 100 After"
             />
+            <div class="photo-progress-overlay hidden" id="sliderProgressOverlay" aria-live="polite">
+              <div class="overlay-card">
+                <div class="overlay-pct" id="sliderOverlayPct">0%</div>
+                <div class="overlay-step" id="sliderOverlayStep">Reading photo…</div>
+                <div class="overlay-bar-track">
+                  <div class="overlay-bar-fill" id="sliderOverlayBarFill" style="width: 0%;"></div>
+                </div>
+              </div>
+            </div>
           </div>
           <div class="slider-ends">
             <span><strong>0</strong> — Original</span>
@@ -144,6 +153,7 @@
       <!-- Results Breakdown & Details -->
       <section class="results-section hidden" id="resultsSection">
         <div class="warning-banner hidden" id="notFoundBanner"></div>
+        <div class="warning-banner hidden" id="partialCoverageBanner"></div>
         <div class="info-banner hidden" id="multiWoundBanner"></div>
 
         <h3 class="panels-subheading">Step-by-Step Visual Breakdown</h3>
@@ -183,7 +193,7 @@
           I built FlocCare to automatically detect uncovered wounds on arm photos and place realistic band-aids over them directly in the browser.
         </p>
         <p>
-          For detection, I run <strong>MobileSAM</strong> (a distilled ViT-Tiny version of Meta's Segment Anything Model exported to ONNX) inside a non-blocking Web Worker using WebAssembly. Before inference, dark or low-contrast photos are lightly enhanced on a working copy. MobileSAM encodes the image once and decodes masks from redness peaks and skin grid points. A documented scoring rule picks non-overlapping wound masks inside surrounding healthy skin that show strong CIE Lab redness contrast, supporting multiple wounds per image and trimming healthy-skin halos. If MobileSAM finds nothing, a hysteresis Lab region-growing fallback runs and is clearly labelled.
+          For detection, I run <strong>MobileSAM</strong> (a distilled ViT-Tiny version of Meta's Segment Anything Model exported to ONNX) inside a non-blocking Web Worker using WebAssembly. Before inference, dark or low-contrast photos are lightly enhanced on a working copy (CLAHE on lightness plus bilateral denoising). MobileSAM encodes the image once and decodes masks from multi-point CIE Lab redness peaks, negative skin points, and bounding boxes. A documented scoring rule picks non-overlapping wound masks inside surrounding healthy skin that show strong redness overlap, supporting multiple wounds per image and rejecting limb spillover. If MobileSAM fails verification, a morphologically closed and dilated Lab region-growing fallback runs and is clearly labelled.
         </p>
         <p>
           From each wound mask, principal component analysis computes the oriented bounding box, centre, size, and angle. I tint the transparent band-aid asset closely toward the sampled surrounding skin colour so it matches light to very dark skin tones, soften the outer edges, transfer subtle skin texture, add a soft drop shadow, and verify full coverage so no wound pokes out.
@@ -245,7 +255,7 @@
             <li><strong>Open the app:</strong> Show the preloaded banner ("MobileSAM ready — 100%") and the full-width layout.</li>
             <li><strong>Run image 1 (<code>abrasions_14.png</code>):</strong> Click <strong>Detect &amp; Apply Band-Aid</strong>, point out the live % progress right on the photo, then drag the <strong>0 Original → 100 After</strong> slider.</li>
             <li><strong>Run image 2 (<code>cut_56.png</code> — very dark skin):</strong> Show skin-tone plaster matching, soft shadow, full wound coverage, and click <strong>Download result</strong>.</li>
-            <li><strong>Show tricky cases:</strong> Run <code>laseration_4.png</code> (2 wounds covered with 2 band-aids), <code>burns_2.png</code> (blurry/dark enhancement), and <code>normal_48.png</code> (healthy skin rejected cleanly).</li>
+            <li><strong>Show tricky cases:</strong> Run <code>laseration_4.png</code> (2 separate band-aids), <code>burns_2.png</code> (blurry/dark enhancement + 2 spots), and <code>normal_48.png</code> (healthy skin rejected in &lt;1s).</li>
             <li><strong>Scroll to My Approach &amp; Test Report:</strong> Briefly show the honest numbers and Known Limits.</li>
           </ol>
         </div>
