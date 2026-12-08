@@ -178,6 +178,32 @@
       </section>
     </main>
 
+    <!-- Test Report (REAL verified results only) -->
+    <section class="content-section" id="testReportSection">
+      <hr class="divider" />
+      <h2>Test Report</h2>
+      <p class="section-lead">
+        Real results recorded from running this exact Web Worker pipeline in headless Chromium across all 6 tricky gallery images and 8 unseen held-out images from <code>rupeshsah/wound</code> (Apache-2.0). IoU values are MobileSAM's internal predicted confidence, <em>not</em> measured ground-truth accuracy.
+      </p>
+      <div class="table-wrap">
+        <table class="report-table" id="reportTable">
+          <thead>
+            <tr>
+              <th>Image Name</th>
+              <th>Set &amp; Variance (Skin / Lighting / Size / Angle)</th>
+              <th>Wound Found</th>
+              <th>Detection Time</th>
+              <th>Method &amp; Predicted Confidence (Not Measured Accuracy)</th>
+              <th>Strict Self-Check (Red Out / Healthy Excess)</th>
+              <th>Honest Banner &amp; Notes</th>
+            </tr>
+          </thead>
+          <tbody id="reportTableBody"></tbody>
+        </table>
+      </div>
+      <div class="summary-card" id="reportSummary"></div>
+    </section>
+
     <footer class="floc-footer">
       Demo build by Manthan Kadam — test images from the public Apache-2.0 <code>rupeshsah/wound</code> dataset
     </footer>

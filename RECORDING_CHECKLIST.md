@@ -19,3 +19,5 @@ Record the browser tab cleanly in one take (~90–120 seconds):
    - Run **`normal_48.png`** (healthy arm rejected cleanly in `< 0.5s` with `"No wound could be detected on this image."` and zero false band-aid).
 5. **Upload an unseen test image (optional quick check, e.g. `laseration_54.png` or `abrasions_148.png`):**
    - Drag/drop or browse an unseen arm photo to demonstrate generalisation beyond the gallery and honest warning banners when applicable.
+6. **Scroll to the Test Report on the page:**
+   - Briefly show the 14-image verified results table, honest summary, and Known Limits list.
