@@ -299,7 +299,7 @@ function assessAndEnhanceImage(rgba, w, h) {
   const sortedLum = Float32Array.from(lum).sort();
   const dynRange = sortedLum[Math.floor(0.98 * (nPix - 1))] - sortedLum[Math.floor(0.02 * (nPix - 1))];
 
-  const needsEnhance = meanLum < 118 || dynRange < 115 || lapVar < 75;
+  const needsEnhance = meanLum < 118 || dynRange < 115 || lapVar < 95;
   const isVeryPoor = meanLum < 20 || lapVar < 10;
 
   if (!needsEnhance) {
@@ -569,41 +569,43 @@ function computeOrientedGeometry(mask, w, h) {
 function sampleRingMedianSkinRGB(origRGBA, mask, closedSkin, redMap, w, h) {
   /**
    * Sample healthy skin from a ring around the wound (excluding wound, redness halo,
-   * dark shadows, and purple bruising) and take the MEDIAN in CIE Lab space (L,A,B in 0..255).
+   * and dark shadows/purple bruising on uneven arms) and take the MEDIAN in CIE Lab space.
    */
-  const outer = dilateBox(mask, w, h, 34);
+  const outer = dilateBox(mask, w, h, 38);
   const inner = dilateBox(mask, w, h, 6);
   const samples = [];
 
   for (let i = 0; i < w * h; i++) {
     if (!outer[i] || inner[i] || !closedSkin[i]) continue;
-    if (redMap[i] >= 3.5) continue; // exclude erythema halo
+    if (redMap[i] >= 3.5) continue;
     const [L, A, B] = rgbToLabOpenCV(origRGBA[i * 4], origRGBA[i * 4 + 1], origRGBA[i * 4 + 2]);
-    if (L < 30) continue; // exclude black border shadows
+    if (L < 24) continue;
     samples.push({ L, A, B });
   }
 
-  // Fallback if tight ring has few non-red pixels: broaden to nearby healthy closedSkin
   if (samples.length < 25) {
-    const wider = dilateBox(mask, w, h, 48);
+    const wider = dilateBox(mask, w, h, 52);
     for (let i = 0; i < w * h; i++) {
       if (!wider[i] || mask[i] || !closedSkin[i] || redMap[i] >= 4.5) continue;
       const [L, A, B] = rgbToLabOpenCV(origRGBA[i * 4], origRGBA[i * 4 + 1], origRGBA[i * 4 + 2]);
-      if (L < 28) continue;
+      if (L < 22) continue;
       samples.push({ L, A, B });
     }
   }
 
   if (samples.length === 0) return [180, 140, 110];
 
-  // OpenCV Lab L* is in 0..255 (~135+ for light/medium skin). Filter dark bruises/shadows
-  // on light/medium arms without artificially brightening genuinely dark brown skin.
+  // Only exclude dark bruise/shadow outliers when luminance spread is wide (uneven/bruised medium arms),
+  // never on uniform genuinely dark skin or dim/blurry dark photos.
   const lSorted = samples.map((s) => s.L).sort((x, y) => x - y);
-  const l85 = lSorted[Math.floor((lSorted.length - 1) * 0.85)];
+  const n = lSorted.length;
+  const l25 = lSorted[Math.floor((n - 1) * 0.25)];
+  const l75 = lSorted[Math.floor((n - 1) * 0.75)];
+  const l85 = lSorted[Math.floor((n - 1) * 0.85)];
   let filtered = samples;
-  if (l85 >= 135) {
-    const minKeepL = Math.max(105, l85 - 38);
-    const clean = samples.filter((s) => s.L >= minKeepL && s.A <= s.B + 4);
+  if (l85 - l25 >= 60 && l75 >= 145) {
+    const minKeepL = Math.max(110, l75 - 24);
+    const clean = samples.filter((s) => s.L >= minKeepL && s.A <= s.B + 2);
     if (clean.length >= 16) filtered = clean;
   }
 
@@ -642,14 +644,17 @@ function buildWoundRecord(mask, confidence, method, w, h, origRGBA, closedSkin, 
 
 // ---------- Candidate Redness Regions & Multi-Point/Box Prompt Generation ----------
 
-function buildCandidateRedRegions(redMap, closedSkin, labL, w, h) {
+function buildCandidateRedRegions(redMap, closedSkin, labL, labA, w, h) {
   const nPix = w * h;
-  // Hysteresis region growing: seed >= 7.8, grow into >= 3.6 inside skin
+  const nearSkin = dilateBox(closedSkin, w, h, 8);
+  // Hysteresis region growing: allow bright red edge wounds touching arm borders (nearSkin + high labA),
+  // keep grow at 3.6 so cut_7 thumb & laseration_4 bruises never merge into the wound.
   const grown = new Uint8Array(nPix);
   const stack = new Int32Array(nPix);
   let top = 0;
   for (let i = 0; i < nPix; i++) {
-    if (closedSkin[i] && redMap[i] >= 7.8 && labL[i] >= 18) {
+    const onArmOrBorder = closedSkin[i] || (nearSkin[i] && labA[i] >= 145 && labL[i] >= 35);
+    if (onArmOrBorder && redMap[i] >= 7.8 && labL[i] >= 18) {
       grown[i] = 1;
       stack[top++] = i;
     }
@@ -665,7 +670,8 @@ function buildCandidateRedRegions(redMap, closedSkin, labL, w, h) {
         const nx = x + dx;
         if (nx < 0 || nx >= w) continue;
         const nIdx = ny * w + nx;
-        if (!grown[nIdx] && closedSkin[nIdx] && redMap[nIdx] >= 3.6) {
+        const canGrowSkin = closedSkin[nIdx] || (nearSkin[nIdx] && labA[nIdx] >= 138);
+        if (!grown[nIdx] && canGrowSkin && redMap[nIdx] >= 3.6 && labL[nIdx] >= 18) {
           grown[nIdx] = 1;
           stack[top++] = nIdx;
         }
@@ -673,12 +679,11 @@ function buildCandidateRedRegions(redMap, closedSkin, labL, w, h) {
     }
   }
 
-  // Morphological closing (radius=7) merges collinear fragments of a long blurry/dark scrape
+  // Morphological closing (radius=7) bridges small gaps without flooding unrelated regions
   const closed = closeMorph(grown, w, h, 7);
-  // Keep only pixels that either were in grown or lie directly inside the bridge between fragments
   const comps = splitDistinctComponents(closed, w, h, Math.max(35, Math.floor(0.0004 * nPix)));
 
-  // Filter out huge >28% accidental skin sweeps, full-width/edge-touching strips, and edge artifacts
+  // Reject skinny full-width edge strips & huge limb sweeps while preserving large abrasions & edge wounds
   const perimeter = 2 * (w + h);
   const valid = [];
   for (const c of comps) {
@@ -687,39 +692,107 @@ function buildCandidateRedRegions(redMap, closedSkin, labL, w, h) {
     let edgePx = 0;
     for (let x = 0; x < w; x++) edgePx += c.mask[x] + c.mask[(h - 1) * w + x];
     for (let y = 0; y < h; y++) edgePx += c.mask[y * w] + c.mask[y * w + (w - 1)];
-    if (edgePx / perimeter > 0.06) continue;
-    const spansHorizBoth = cx0 <= 2 && cx0 + cw >= w - 3;
-    const spansVertBoth = cy0 <= 2 && cy0 + ch >= h - 3;
-    const wideEdgeBand = (cx0 <= 2 || cx0 + cw >= w - 3) && cw >= 0.55 * w;
-    const tallEdgeBand = (cy0 <= 2 || cy0 + ch >= h - 3) && ch >= 0.55 * h;
-    if (spansHorizBoth || spansVertBoth || wideEdgeBand || tallEdgeBand) {
-      continue;
-    }
+    if (edgePx / perimeter > 0.16) continue;
 
-    // Measure peak redness inside original grown pixels of this component
-    let maxRed = 0, sumRed = 0, redCnt = 0;
+    let maxRed = 0, sumRed = 0, redCnt = 0, skinOverlap = 0;
     for (let i = 0; i < nPix; i++) {
-      if (c.mask[i] && grown[i]) {
-        if (redMap[i] > maxRed) maxRed = redMap[i];
-        sumRed += redMap[i];
-        redCnt++;
+      if (c.mask[i]) {
+        if (closedSkin[i] || nearSkin[i]) skinOverlap++;
+        if (grown[i]) {
+          if (redMap[i] > maxRed) maxRed = redMap[i];
+          sumRed += redMap[i];
+          redCnt++;
+        }
       }
     }
+    if (skinOverlap / Math.max(1, c.area) < 0.25) continue;
     if (redCnt < 18 || maxRed < 10.2) continue;
+    const meanRed = sumRed / redCnt;
+
+    const spansHorizBoth = cx0 <= 2 && cx0 + cw >= w - 3;
+    const spansVertBoth = cy0 <= 2 && cy0 + ch >= h - 3;
+    const wideEdgeBand = (cy0 <= 2 || cy0 + ch >= h - 3) && cw >= 0.48 * w && ch < 0.14 * h && meanRed < 6.5;
+    const tallEdgeBand = (cx0 <= 2 || cx0 + cw >= w - 3) && ch >= 0.48 * h && cw < 0.14 * w && meanRed < 6.5;
+    if (spansHorizBoth || spansVertBoth || wideEdgeBand || tallEdgeBand) continue;
+
+    const geom = computeOrientedGeometry(c.mask, w, h);
     valid.push({
       ...c,
+      geom,
       maxRed,
-      meanRed: sumRed / redCnt,
+      meanRed,
       strength: sumRed,
     });
   }
 
-  valid.sort((a, b) => b.strength * (1 + 0.15 * b.meanRed) - a.strength * (1 + 0.15 * a.meanRed));
+  valid.sort(
+    (a, b) =>
+      b.strength * (1 + 0.22 * b.meanRed + 0.06 * b.maxRed) -
+      a.strength * (1 + 0.22 * a.meanRed + 0.06 * a.maxRed)
+  );
 
-  // Strict filtering for secondary regions: reject frame-edge/shirt strips and tiny specks,
-  // while keeping genuine 2nd wounds & faint scrapes (abrasions_14 upper spot, abrasions_20 left scratch).
-  const filtered = [];
+  // Merge collinear fragments of the same long blurry/dark scrape or burn bed BEFORE SAM prompting
+  const collinearMerged = [];
   for (const c of valid) {
+    let absorbed = false;
+    const rA = (c.geom.angleDeg * Math.PI) / 180;
+    const uxA = Math.cos(rA), uyA = Math.sin(rA);
+    for (let j = 0; j < collinearMerged.length; j++) {
+      const m = collinearMerged[j];
+      if (c.meanRed < 4.6 || m.meanRed < 4.6) continue;
+      const [ax, ay, aw, ah] = c.bbox;
+      const [bx, by, bw, bh] = m.bbox;
+      const gap = 22;
+      const closeBox = !(ax + aw + gap < bx || bx + bw + gap < ax || ay + ah + gap < by || by + bh + gap < ay);
+      if (!closeBox) continue;
+
+      const dx = c.geom.boxCenter[0] - m.geom.boxCenter[0];
+      const dy = c.geom.boxCenter[1] - m.geom.boxCenter[1];
+      const dist = Math.hypot(dx, dy);
+      const rB = (m.geom.angleDeg * Math.PI) / 180;
+      const uxB = Math.cos(rB), uyB = Math.sin(rB);
+      const alongA = dist > 1 ? Math.abs(dx * uxA + dy * uyA) / dist : 1;
+      const alongB = dist > 1 ? Math.abs(dx * uxB + dy * uyB) / dist : 1;
+      let angDiff = Math.abs(c.geom.angleDeg - m.geom.angleDeg);
+      if (angDiff > 90) angDiff = 180 - angDiff;
+      const sameElongatedAxis =
+        Math.max(alongA, alongB) >= 0.91 &&
+        angDiff < 18 &&
+        Math.max(m.geom.woundLength, c.geom.woundLength) >= 35 &&
+        Math.max(m.geom.woundWidth, c.geom.woundWidth) <= 46;
+      if (sameElongatedAxis) {
+        const um = new Uint8Array(nPix);
+        for (let i = 0; i < nPix; i++) if (m.mask[i] || c.mask[i]) um[i] = 1;
+        const cu = closeMorph(um, w, h, 8);
+        let minX = w, maxX = -1, minY = h, maxY = -1, area = 0, sR = 0, rC = 0, mxR = Math.max(m.maxRed, c.maxRed);
+        for (let i = 0; i < nPix; i++) {
+          if (cu[i]) {
+            area++;
+            const x = i % w, y = (i - x) / w;
+            if (x < minX) minX = x; if (x > maxX) maxX = x;
+            if (y < minY) minY = y; if (y > maxY) maxY = y;
+            if (grown[i]) { sR += redMap[i]; rC++; }
+          }
+        }
+        collinearMerged[j] = {
+          area,
+          mask: cu,
+          bbox: [minX, minY, maxX - minX + 1, maxY - minY + 1],
+          geom: computeOrientedGeometry(cu, w, h),
+          maxRed: mxR,
+          meanRed: rC > 0 ? sR / rC : m.meanRed,
+          strength: m.strength + c.strength,
+        };
+        absorbed = true;
+        break;
+      }
+    }
+    if (!absorbed) collinearMerged.push(c);
+  }
+
+  // Secondary region filter: keep genuine 2nd wounds and compact bright edge wounds while dropping edge noise
+  const filtered = [];
+  for (const c of collinearMerged) {
     if (filtered.length === 0) {
       filtered.push(c);
       continue;
@@ -727,12 +800,17 @@ function buildCandidateRedRegions(redMap, closedSkin, labL, w, h) {
     if (filtered.length >= 4) break;
     const [cx0, cy0, cw, ch] = c.bbox;
     const touchesFrameEdge = cx0 <= 1 || cy0 <= 1 || cx0 + cw >= w - 1 || cy0 + ch >= h - 1;
-    const isBorderStrip = (cx0 <= 2 && cw >= 0.40 * w) || (cy0 <= 2 && ch >= 0.40 * h);
-    if (touchesFrameEdge || isBorderStrip || c.area < Math.max(45, 0.0008 * nPix)) continue;
-    if (c.maxRed < 12.2 || c.meanRed < 5.3 || c.strength < filtered[0].strength * 0.015) continue;
+    const hugsMarginSliver =
+      ((cy0 <= 1 || cy0 + ch >= h - 2) && ch < 0.14 * h) ||
+      ((cx0 <= 1 || cx0 + cw >= w - 2) && cw < 0.14 * w);
+    const genuineEdgeWound = touchesFrameEdge && !hugsMarginSliver && c.maxRed >= 15.5 && c.meanRed >= 3.8;
+    if ((touchesFrameEdge && !genuineEdgeWound) || c.area < Math.max(45, 0.0008 * nPix)) continue;
+    if (filtered[0].maxRed >= 30.0 && c.maxRed < 15.2) continue;
+    const minMeanRed = c.maxRed >= 16.5 ? 3.8 : 5.3;
+    if (c.maxRed < 12.2 || c.meanRed < minMeanRed || c.strength < filtered[0].strength * 0.015) continue;
     filtered.push(c);
   }
-  return { regions: filtered, grown };
+  return { regions: filtered, grown, nearSkin };
 }
 
 function detectFaintSecondarySpots(redMap, closedSkin, labL, finalWounds, w, h) {
@@ -747,7 +825,7 @@ function detectFaintSecondarySpots(redMap, closedSkin, labL, finalWounds, w, h) 
   const stack = new Int32Array(nPix);
   let top = 0;
   for (let i = 0; i < nPix; i++) {
-    if (!nearCovered[i] && closedSkin[i] && redMap[i] >= 4.5 && labL[i] >= 20) {
+    if (!nearCovered[i] && closedSkin[i] && redMap[i] >= 5.2 && labL[i] >= 20) {
       grown[i] = 1;
       stack[top++] = i;
     }
@@ -763,7 +841,7 @@ function detectFaintSecondarySpots(redMap, closedSkin, labL, finalWounds, w, h) 
         const nx = x + dx;
         if (nx < 0 || nx >= w) continue;
         const nIdx = ny * w + nx;
-        if (!grown[nIdx] && !nearCovered[nIdx] && closedSkin[nIdx] && redMap[nIdx] >= 2.5) {
+        if (!grown[nIdx] && !nearCovered[nIdx] && closedSkin[nIdx] && redMap[nIdx] >= 3.2) {
           grown[nIdx] = 1;
           stack[top++] = nIdx;
         }
@@ -776,6 +854,7 @@ function detectFaintSecondarySpots(redMap, closedSkin, labL, finalWounds, w, h) 
   for (const c of comps) {
     if (c.area > 0.12 * nPix) continue;
     const [cx0, cy0, cw, ch] = c.bbox;
+    if (cw > 0.55 * w && ch > 0.45 * h) continue;
     if (cx0 <= 2 || cy0 <= 2 || cx0 + cw >= w - 2 || cy0 + ch >= h - 2) continue;
     let maxRed = 0, sumRed = 0, cnt = 0;
     for (let i = 0; i < nPix; i++) {
@@ -803,48 +882,30 @@ function detectFaintSecondarySpots(redMap, closedSkin, labL, finalWounds, w, h) 
 
 function samplePromptsForRegion(region, redMap, closedSkin, w, h) {
   const [bx, by, bw, bh] = region.bbox;
-  // Tighter box around stronger redness core (>= 6.0) when available so SAM stays focused
-  let cMinX = w, cMaxX = -1, cMinY = h, cMaxY = -1, cCnt = 0;
-  for (let y = by; y < by + bh; y++) {
-    for (let x = bx; x < bx + bw; x++) {
-      const idx = y * w + x;
-      if (region.mask[idx] && redMap[idx] >= 6.0) {
-        if (x < cMinX) cMinX = x;
-        if (x > cMaxX) cMaxX = x;
-        if (y < cMinY) cMinY = y;
-        if (y > cMaxY) cMaxY = y;
-        cCnt++;
-      }
-    }
-  }
-  const useX0 = cCnt >= 20 ? cMinX : bx;
-  const useY0 = cCnt >= 20 ? cMinY : by;
-  const useW = cCnt >= 20 ? cMaxX - cMinX + 1 : bw;
-  const useH = cCnt >= 20 ? cMaxY - cMinY + 1 : bh;
-
-  const pad = Math.max(6, Math.round(0.08 * Math.max(useW, useH)));
-  const x0 = Math.max(0, useX0 - pad);
-  const y0 = Math.max(0, useY0 - pad);
-  const x1 = Math.min(w - 1, useX0 + useW - 1 + pad);
-  const y1 = Math.min(h - 1, useY0 + useH - 1 + pad);
+  // Use the FULL region bounding box so MobileSAM sees both ends of long scrapes & burn beds
+  const pad = Math.max(6, Math.round(0.08 * Math.max(bw, bh)));
+  const x0 = Math.max(0, bx - pad);
+  const y0 = Math.max(0, by - pad);
+  const x1 = Math.min(w - 1, bx + bw - 1 + pad);
+  const y1 = Math.min(h - 1, by + bh - 1 + pad);
 
   // Collect pixels inside region sorted by redness strength
   const pts = [];
   for (let y = by; y < by + bh; y++) {
     for (let x = bx; x < bx + bw; x++) {
       const idx = y * w + x;
-      if (region.mask[idx] && redMap[idx] >= 4.0) {
+      if (region.mask[idx] && redMap[idx] >= 3.4) {
         pts.push({ x, y, r: redMap[idx] });
       }
     }
   }
   pts.sort((a, b) => b.r - a.r);
 
-  // Pick up to 4 well-spread positive points across the wound
+  // Pick up to 5 well-spread positive points spanning the full length of the region
   const posPts = [];
-  const minSep = Math.max(8, Math.floor(0.22 * Math.max(bw, bh)));
+  const minSep = Math.max(8, Math.floor(0.18 * Math.max(bw, bh)));
   for (const p of pts) {
-    if (posPts.length >= 4) break;
+    if (posPts.length >= 5) break;
     const far = posPts.every((q) => (q.x - p.x) ** 2 + (q.y - p.y) ** 2 >= minSep ** 2);
     if (far) posPts.push(p);
   }
@@ -928,7 +989,9 @@ async function runDetection({ workRGBA, w, h, samScale, encW, encH }) {
     const [yy, cr, cb] = rgbToYCrCb(r, g, b);
     const hh = rgbToHsvHue180(r, g, b);
     skinMask[i] =
-      yy > 32 && cr >= 122 && cr <= 198 && cb >= 62 && cb <= 148 && (cr - cb >= 4 || yy > 55) && (hh <= 30 || hh >= 160)
+      yy > 32 && cr >= 123 && cr <= 198 && cb >= 62 && cb <= 146 &&
+      (cr - cb >= (yy > 95 ? 5 : 2) || (yy > 228 && r >= g && cr >= 126 && cr - cb >= 1)) &&
+      (hh <= 30 || hh >= 160)
         ? 1
         : 0;
 
@@ -939,18 +1002,53 @@ async function runDetection({ workRGBA, w, h, samScale, encW, encH }) {
   }
 
   const closedSkin = closeMorph(skinMask, w, h, 3);
-  // Blend local blur (r=26) with wider blur (r=56) so small cuts keep crisp local contrast
-  // while large 100px+ wounds (laseration_4 right laceration) stay above threshold across their bed.
+  // Compute overall arm baseline a* and (a* - b*) so large uniform scrapes (e.g. abrasions_55)
+  // that adapt local box blurs upward still keep strong wound contrast without triggering on healthy arms.
+  const skinASamples = [];
+  const skinABSamples = [];
+  for (let i = 0; i < nPix; i += 4) {
+    if (closedSkin[i]) {
+      skinASamples.push(labA[i]);
+      skinABSamples.push(labA[i] - labB[i]);
+    }
+  }
+  skinASamples.sort((x, y) => x - y);
+  skinABSamples.sort((x, y) => x - y);
+  const skinP40A = skinASamples.length > 0 ? skinASamples[Math.floor((skinASamples.length - 1) * 0.40)] : 138;
+  const skinMedAB = skinABSamples.length > 0 ? skinABSamples[Math.floor((skinABSamples.length - 1) * 0.50)] : 0;
+
+  // Skin-normalized baseline Lab a* so background pixels (labA~128) next to fingers/arm edges
+  // never deflate baselineA and create false redness along healthy limb borders.
+  const skinF = new Float32Array(nPix);
+  const skinLabA = new Float32Array(nPix);
+  for (let i = 0; i < nPix; i++) {
+    if (closedSkin[i]) {
+      skinF[i] = 1;
+      skinLabA[i] = labA[i];
+    }
+  }
+  const sBlurA26 = boxBlur2D(skinLabA, w, h, 26);
+  const sBlurW26 = boxBlur2D(skinF, w, h, 26);
+  const sBlurA56 = boxBlur2D(skinLabA, w, h, 56);
+  const sBlurW56 = boxBlur2D(skinF, w, h, 56);
   const localBlurA = boxBlur2D(labA, w, h, 26);
   const wideBlurA = boxBlur2D(labA, w, h, 56);
   const redMap = new Float32Array(nPix);
   for (let i = 0; i < nPix; i++) {
-    const baselineA = 0.72 * localBlurA[i] + 0.28 * wideBlurA[i];
-    redMap[i] = Math.max(0, labA[i] - baselineA);
+    const b26 = sBlurW26[i] > 0.08 ? sBlurA26[i] / sBlurW26[i] : localBlurA[i];
+    const b56 = sBlurW56[i] > 0.08 ? sBlurA56[i] / sBlurW56[i] : wideBlurA[i];
+    const baselineA = 0.72 * b26 + 0.28 * b56;
+    const localDiff = Math.max(0, labA[i] - baselineA);
+    const abExcess = labA[i] - labB[i] - skinMedAB;
+    const broadBonus =
+      enhanced && closedSkin[i] && abExcess >= 12.5 && labA[i] - labB[i] >= 14.0 && labA[i] > skinP40A + 12.0
+        ? 0.55 * (labA[i] - (skinP40A + 4.5))
+        : 0;
+    redMap[i] = Math.max(localDiff, broadBonus);
   }
 
-  // Find candidate wound regions from morphologically closed Lab redness map
-  const { regions, grown } = buildCandidateRedRegions(redMap, closedSkin, labL, w, h);
+  // Find candidate wound regions from morphologically closed Lab redness map (including edge wounds)
+  const { regions, grown, nearSkin } = buildCandidateRedRegions(redMap, closedSkin, labL, labA, w, h);
 
   // If no genuine redness regions exist (e.g. healthy arm normal_48), skip heavy SAM inference cleanly
   if (regions.length === 0) {
@@ -1082,10 +1180,11 @@ async function runDetection({ workRGBA, w, h, samScale, encW, encH }) {
 
         const areaFrac = area / nPix;
         if (areaFrac < 0.0005 || areaFrac > 0.28) continue;
-        // Reject masks lying on clothing or low-redness healthy elbow/forearm curves
-        if (nonSkinClothPx / Math.max(1, area) > 0.16) continue;
-        if (strongRedInside / Math.max(1, area) < 0.12) continue;
-        if (outsideBoxPx / Math.max(1, area) > 0.22) continue;
+        // Reject bloated MobileSAM masks grabbing surrounding healthy skin, fingers, or wide pale scars
+        if (nonSkinClothPx / Math.max(1, area) > 0.14) continue;
+        if (strongRedInside / Math.max(1, area) < 0.16) continue;
+        if (outsideBoxPx / Math.max(1, area) > 0.20) continue;
+        if (area > 1.85 * Math.max(1, reg.area) && (interRed / Math.max(1, unionRed)) < 0.48) continue;
 
         let bMinX = w, bMaxX = -1, bMinY = h, bMaxY = -1;
         for (let i = 0; i < nPix; i++) {
@@ -1100,14 +1199,13 @@ async function runDetection({ workRGBA, w, h, samScale, encW, encH }) {
         if (
           (bMinX <= 2 && bMaxX >= w - 3) ||
           (bMinY <= 2 && bMaxY >= h - 3) ||
-          ((bMinX <= 2 || bMaxX >= w - 3) && bwM >= 0.55 * w) ||
-          ((bMinY <= 2 || bMaxY >= h - 3) && bhM >= 0.55 * h)
+          ((bMinX <= 2 || bMaxX >= w - 3) && bwM >= 0.58 * w && bhM < 0.24 * h) ||
+          ((bMinY <= 2 || bMaxY >= h - 3) && bhM >= 0.58 * h && bwM < 0.24 * w)
         ) continue;
 
         for (let x = 0; x < w; x++) edgePx += bin[x] + bin[(h - 1) * w + x];
         for (let y = 0; y < h; y++) edgePx += bin[y * w] + bin[y * w + (w - 1)];
-        if (edgePx / perimeterLen > 0.06) continue;
-        if (rIdx > 0 && edgePx > 8) continue;
+        if (edgePx / perimeterLen > 0.16) continue;
 
         // Verify mask against redness map: reject healthy skin / crease / limb-spillover masks
         const redOverlapFrac = redInside / Math.max(1, area);
@@ -1115,7 +1213,7 @@ async function runDetection({ workRGBA, w, h, samScale, encW, encH }) {
         const outsideRegFrac = outsideRegPx / Math.max(1, area);
         if (outsideRegFrac > 0.36 && redIoU < 0.42) continue;
 
-        // Ring skin & contrast check
+        // Ring skin & contrast check (allow arm-border edge wounds with skin on one side >= 22%)
         const outer = dilateBox(bin, w, h, 14);
         let ringCnt = 0, ringSkin = 0, mA = 0, rA = 0;
         for (let i = 0; i < nPix; i++) {
@@ -1125,15 +1223,14 @@ async function runDetection({ workRGBA, w, h, samScale, encW, encH }) {
             if (closedSkin[i]) { ringSkin++; rA += labA[i]; }
           }
         }
-        if (ringCnt < 35 || ringSkin / ringCnt < 0.52) continue;
+        if (ringCnt < 20 || ringSkin < 18 || ringSkin / ringCnt < 0.22) continue;
         mA /= area;
         rA /= ringSkin;
         const deltaA = mA - rA;
 
         // Reject masks sitting on healthy skin/creases or low-confidence without strong redness
-        const passesRed = (redOverlapFrac >= 0.35 && redIoU >= 0.24) || (redIoU >= 0.38 && redOverlapFrac >= 0.25);
-        if (!passesRed || deltaA < 5.2) continue;
-        if (rIdx > 0 && iou < 0.80) continue;
+        const passesRed = (redOverlapFrac >= 0.36 && redIoU >= 0.24) || (redIoU >= 0.38 && redOverlapFrac >= 0.26);
+        if (!passesRed || deltaA < 5.5) continue;
         if (iou < 0.70 && !(redOverlapFrac >= 0.58 && deltaA >= 10.0)) continue;
 
         const score = 16.0 * redIoU + 8.0 * redOverlapFrac + 0.8 * deltaA + 4.0 * iou - 12.0 * outsideRegFrac;
@@ -1146,20 +1243,24 @@ async function runDetection({ workRGBA, w, h, samScale, encW, encH }) {
     }
 
     if (bestSamMask) {
-      // Combine MobileSAM mask with directly connected redness of this region,
-      // then trim non-red outer halo so healthy surrounding skin stays outside the mask.
+      // Extend MobileSAM mask across the full length of connected redness in reg.mask (helps long/blurry/burn wounds),
+      // then trim non-red healthy skin lobes inside the mask so only the wound stays filled.
       let merged = new Uint8Array(bestSamMask);
-      const nearSam = dilateBox(bestSamMask, w, h, 8);
+      const nearSam = dilateBox(bestSamMask, w, h, 28);
       for (let i = 0; i < nPix; i++) {
-        if (!merged[i] && reg.mask[i] && grown[i] && nearSam[i]) {
+        if (!merged[i] && reg.mask[i] && nearSam[i] && (grown[i] || redMap[i] >= 3.2)) {
           merged[i] = 1;
         }
       }
-      const coreMask = erodeBox(merged, w, h, 3);
+      const redCore = new Uint8Array(nPix);
       for (let i = 0; i < nPix; i++) {
-        if (merged[i] && !coreMask[i] && redMap[i] < 2.8) {
-          merged[i] = 0;
+        if (merged[i] && (redMap[i] >= 3.8 || (reg.mask[i] && redMap[i] >= 3.4))) {
+          redCore[i] = 1;
         }
+      }
+      const closedRed = closeMorph(redCore, w, h, 4);
+      for (let i = 0; i < nPix; i++) {
+        if (merged[i] && !closedRed[i]) merged[i] = 0;
       }
       merged = keepMainComponents(merged, w, h, 14);
 
@@ -1177,10 +1278,10 @@ async function runDetection({ workRGBA, w, h, samScale, encW, encH }) {
         selectedWounds.push(rec);
         acceptedRegs.push(reg);
       }
-    } else if (rIdx === 0 || selectedWounds.length === 0) {
-      // Full-extent closed + dilated Lab fallback for the primary region (covers 100% including tails)
+    } else if (rIdx === 0 || selectedWounds.length === 0 || (reg.maxRed >= 14.5 && reg.meanRed >= 5.0) || (reg.maxRed >= 16.5 && reg.meanRed >= 3.8)) {
+      // Full-extent closed + dilated Lab fallback covering full wound length on dark/blurry photos
       postProgress("detect-progress", pct, `Running Lab region-growing fallback (${rIdx + 1}/${regions.length})…`);
-      const fbMask = dilateBox(closeMorph(reg.mask, w, h, 6), w, h, 4);
+      const fbMask = dilateBox(closeMorph(reg.mask, w, h, 9), w, h, 4);
       const rec = buildWoundRecord(
         fbMask,
         null,
@@ -1251,6 +1352,26 @@ async function runDetection({ workRGBA, w, h, samScale, encW, encH }) {
     for (let i = 0; i < nPix; i++) if (wObj.mask[i]) candidateUnion[i] = 1;
   }
 
+  // Truthful self-check audit mask: checks detected wounds + 22px adjacent strong redness
+  // PLUS any unplastered high-redness secondary fragments so missing wound parts never report 0.
+  const auditReach = dilateBox(candidateUnion, w, h, 22);
+  const auditRedMask = new Uint8Array(nPix);
+  for (let i = 0; i < nPix; i++) {
+    const r = detRGBA[i * 4];
+    const g = detRGBA[i * 4 + 1];
+    if ((closedSkin[i] || nearSkin[i]) && auditReach[i] && redMap[i] >= 7.2 && r - g >= 12) {
+      auditRedMask[i] = 1;
+    }
+  }
+  for (const rObj of regions) {
+    if (rObj.maxRed < 12.0 || rObj.meanRed < 5.2) continue;
+    for (let i = 0; i < nPix; i++) {
+      if (rObj.mask[i] && redMap[i] >= 7.5 && detRGBA[i * 4] - detRGBA[i * 4 + 1] >= 12) {
+        auditRedMask[i] = 1;
+      }
+    }
+  }
+
   const faintSpots = [
     ...rejectedSecondaryFaint,
     ...detectFaintSecondarySpots(redMap, closedSkin, labL, finalWounds, w, h),
@@ -1265,6 +1386,7 @@ async function runDetection({ workRGBA, w, h, samScale, encW, encH }) {
     closedSkin,
     redMap,
     candidateUnion,
+    auditRedMask,
     enhanced,
     isVeryPoor,
     meanLum: Math.round(meanLum),
@@ -1283,6 +1405,7 @@ self.onmessage = async (event) => {
       const result = await runDetection(msg.payload);
       const transfers = [result.closedSkin.buffer, result.redMap.buffer];
       if (result.candidateUnion) transfers.push(result.candidateUnion.buffer);
+      if (result.auditRedMask) transfers.push(result.auditRedMask.buffer);
       for (const w of result.wounds) {
         if (w.mask) transfers.push(w.mask.buffer);
       }

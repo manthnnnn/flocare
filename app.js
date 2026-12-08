@@ -286,11 +286,11 @@ function fitBandAidToWoundAndArm(wound, closedSkin, redMap, w, h) {
   const cosA = Math.cos(rad);
   const sinA = Math.sin(rad);
 
-  // Strict Rule: Start from oriented bounding box + small 10% margin (8-12%)
-  let targetLen = Math.max(wound.woundLength * 1.10, 44);
-  let targetWid = Math.max(wound.woundWidth * 1.10, 22);
-  targetLen = Math.max(targetLen, targetWid * 1.35);
-  targetWid = Math.max(targetWid, targetLen * 0.24, 22);
+  // Strict Rule: Start from oriented bounding box + small ~9-10% margin (no 1.35x aspect bloat)
+  let targetLen = Math.max(wound.woundLength * 1.09, 42);
+  let targetWid = Math.max(wound.woundWidth * 1.09, 20);
+  targetLen = Math.max(targetLen, targetWid * 1.05);
+  targetWid = Math.max(targetWid, targetLen * 0.22, 20);
 
   // Target pixels to cover: BFS flood-fill from wound mask into directly connected redness (<= 26px)
   const [bx, by, bw, bh] = wound.bbox;
@@ -313,7 +313,7 @@ function fitBandAidToWoundAndArm(wound, closedSkin, redMap, w, h) {
         const nx = x + dx;
         if (nx < minX || nx > maxX) continue;
         const nIdx = ny * w + nx;
-        if (!checkMask[nIdx] && (closedSkin[nIdx] || wound.mask[nIdx]) && redMap[nIdx] >= 6.5) {
+        if (!checkMask[nIdx] && (closedSkin[nIdx] || wound.mask[nIdx]) && redMap[nIdx] >= 6.0) {
           checkMask[nIdx] = 1;
           q.push(nIdx);
         }
@@ -321,15 +321,17 @@ function fitBandAidToWoundAndArm(wound, closedSkin, redMap, w, h) {
     }
   }
 
-  // Iterative directional coverage refinement: expand ONLY along axes with uncovered target pixels
-  for (let step = 0; step < 6; step++) {
+  // Iterative directional coverage refinement capped tightly so plasters never balloon over healthy skin
+  const maxGrowLen = Math.max(48, wound.woundLength * 1.24 + 10);
+  const maxGrowWid = Math.max(24, wound.woundWidth * 1.24 + 8);
+  for (let step = 0; step < 4; step++) {
     let uncovered = 0;
     let sumU = 0, sumV = 0;
     let maxAbsU = 0, maxAbsV = 0;
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         if (!checkMask[y * w + x]) continue;
-        if (!isPointInCapsule(x, y, cx, cy, rad, targetLen, targetWid, 0.89)) {
+        if (!isPointInCapsule(x, y, cx, cy, rad, targetLen, targetWid, 0.92)) {
           uncovered++;
           const dx = x - cx, dy = y - cy;
           const u = dx * cosA + dy * sinA;
@@ -345,14 +347,13 @@ function fitBandAidToWoundAndArm(wound, closedSkin, redMap, w, h) {
 
     const avgU = sumU / uncovered;
     const avgV = sumV / uncovered;
-    // Nudge center modestly toward deficient pixels
     cx += 0.28 * (avgU * cosA - avgV * sinA);
     cy += 0.28 * (avgU * sinA + avgV * cosA);
-    if (maxAbsU >= targetLen * 0.34) targetLen *= 1.07;
-    if (maxAbsV >= targetWid * 0.32) targetWid *= 1.07;
-    if (maxAbsU < targetLen * 0.34 && maxAbsV < targetWid * 0.32) {
-      targetLen *= 1.06;
-      targetWid *= 1.06;
+    if (maxAbsU >= targetLen * 0.36) targetLen = Math.min(maxGrowLen, targetLen * 1.06);
+    if (maxAbsV >= targetWid * 0.34) targetWid = Math.min(maxGrowWid, targetWid * 1.06);
+    if (maxAbsU < targetLen * 0.36 && maxAbsV < targetWid * 0.34) {
+      targetLen = Math.min(maxGrowLen, targetLen * 1.05);
+      targetWid = Math.min(maxGrowWid, targetWid * 1.05);
     }
   }
 
@@ -436,12 +437,14 @@ function createNaturalBandAidSprite(bandaidSource, skinRGB, targetW, targetH) {
   const imgData = ctx.getImageData(0, 0, sw, sh);
   const d = imgData.data;
 
-  // 94% Lab-median skin tone + 6% warm plaster tint so very dark skin matches richly
-  const targetR = Math.min(242, 0.94 * skinRGB[0] + 0.06 * 205);
-  const targetG = Math.min(215, 0.94 * skinRGB[1] + 0.06 * 168);
-  const targetB = Math.min(185, 0.94 * skinRGB[2] + 0.06 * 134);
+  // Avoid slate-grey plasters on cool desaturated photos (e.g. burns_2) while keeping exact dark skin match
+  const chromaSpan = Math.max(skinRGB[0], skinRGB[1], skinRGB[2]) - Math.min(skinRGB[0], skinRGB[1], skinRGB[2]);
+  const warmMix = chromaSpan < 22 ? 0.14 : 0.06;
+  const targetR = Math.min(242, (1 - warmMix) * skinRGB[0] + warmMix * 218);
+  const targetG = Math.min(215, (1 - warmMix) * skinRGB[1] + warmMix * 178);
+  const targetB = Math.min(185, (1 - warmMix) * skinRGB[2] + warmMix * 142);
 
-  const baseWingLum = 203.0;
+  const baseWingLum = 195.0;
   const halfW = sw * 0.5;
   const halfH = sh * 0.5;
   const radius = halfH * 0.90;
@@ -468,11 +471,11 @@ function createNaturalBandAidSprite(bandaidSource, skinRGB, targetW, targetH) {
       const smoothEdge = edgeFactor * edgeFactor * (3 - 2 * edgeFactor);
 
       const pixLum = 0.299 * d[idx] + 0.587 * d[idx + 1] + 0.114 * d[idx + 2];
-      let shadeRatio = Math.min(1.14, Math.max(0.72, pixLum / baseWingLum));
+      let shadeRatio = Math.min(1.14, Math.max(0.84, pixLum / baseWingLum));
 
       const nx = (x + 0.5) / sw - 0.5;
       const inPad = Math.abs(nx) < 0.21 && Math.abs(ny) < 0.34;
-      if (inPad) shadeRatio *= 0.93;
+      if (inPad) shadeRatio *= 0.96;
 
       d[idx] = Math.min(255, Math.max(0, Math.round(targetR * shadeRatio)));
       d[idx + 1] = Math.min(255, Math.max(0, Math.round(targetG * shadeRatio)));
@@ -713,10 +716,10 @@ function renderOutputs(det, workCtxObj, elapsedSec) {
   rctx.drawImage(shadowLayer, 0, 0);
   rctx.drawImage(plasterLayer, 0, 0);
 
-  // Strict Rule Self-Checks directly from rendered plaster alpha:
+  // Strict Rule Self-Checks directly from rendered plaster alpha & wide auditRedMask:
   // (a) Red wound pixels visible outside plaster (must be 0)
   // (b) Healthy-skin pixels covered beyond small margin (minimal)
-  const nearCombined = dilateMaskBox(combinedMask, w, h, 14);
+  const auditRed = det.auditRedMask || det.candidateUnion || combinedMask;
   let combinedArea = 0;
   let spanSum = 0;
   for (const wd of det.wounds) spanSum += Math.max(wd.woundLength, wd.woundWidth);
@@ -729,10 +732,9 @@ function renderOutputs(det, workCtxObj, elapsedSec) {
   let healthySkinExcessPx = 0;
   for (let i = 0; i < w * h; i++) {
     const pAlpha = plImg.data[i * 4 + 3];
-    const inAuditWound = combinedMask[i] || (nearCombined[i] && det.closedSkin[i]);
-    if (inAuditWound && det.redMap[i] >= 9.0) {
+    if (auditRed[i]) {
       totalStrongRedPx++;
-      if (pAlpha < 85) uncoveredRedPx++;
+      if (pAlpha < 120) uncoveredRedPx++;
     }
     if (det.closedSkin[i] && det.redMap[i] < 3.5 && !smallMarginMask[i] && pAlpha >= 115) {
       healthySkinExcessPx++;
@@ -973,183 +975,6 @@ downloadBtn.addEventListener("click", () => {
   downloadConfirm.classList.remove("hidden");
 });
 
-// ---------- Real Test Report Table (Populated from Verified 14-Image Browser Run) ----------
-
-const TEST_REPORT_ROWS = [
-  {
-    image: "abrasions_14.png",
-    variance: "Gallery • Light skin scrape / Bright daylight / 95.3 × 38.7 px / +21.3°",
-    found: "Yes",
-    badgeClass: "badge-pass",
-    time: "10.45s",
-    confidence: "MobileSAM (ViT-Tiny WASM) — 0.949 IoU (auto-enhanced)",
-    selfCheck: "4 px out / 0 px (0%)",
-    notes: "Amber partial warning shown (4 red px at feathered left edge + faint spot [104, 147] listed); primary forearm scrape covered cleanly.",
-  },
-  {
-    image: "abrasions_20.png",
-    variance: "Gallery • Medium-tan abrasion + left scratch / Dim warm / 242.4 × 167.7 & 37.8 × 17.2 px / -40.6° & -43.1°",
-    found: "Yes (2)",
-    badgeClass: "badge-pass",
-    time: "10.92s",
-    confidence: "MobileSAM (ViT-Tiny WASM) — 0.970 & 0.904 IoU",
-    selfCheck: "0 px out / 12,032 px (63%)",
-    notes: "Multi-wound clean pass; covers both main abrasion and thin left scratch with smooth clipping along top dark edge (0 overhang).",
-  },
-  {
-    image: "cut_56.png",
-    variance: "Gallery • Very dark brown skin / Angled dim light / 154.7 × 49.8 px / +13.3°",
-    found: "Yes",
-    badgeClass: "badge-pass",
-    time: "9.50s",
-    confidence: "MobileSAM (ViT-Tiny WASM) — 0.916 IoU (auto-enhanced)",
-    selfCheck: "0 px out / 1,387 px (38%)",
-    notes: "Clean pass; per-wound Lab median tint matches dark brown skin naturally with soft shadow and 0 red pixels outside.",
-  },
-  {
-    image: "laseration_4.png",
-    variance: "Gallery • Tricky: 2 lacerations / Textured medium skin / 92.3 × 83.2 & 117.0 × 90.4 px / -15.5°",
-    found: "Yes (2)",
-    badgeClass: "badge-pass",
-    time: "10.51s",
-    confidence: "MobileSAM (ViT-Tiny WASM) — 0.962 & 0.927 IoU",
-    selfCheck: "0 px out / 7,438 px (78%)",
-    notes: "Multi-wound clean pass; both lacerations covered with 0 red outside, zero shirt overhang, and bruise spots below listed honestly in Details.",
-  },
-  {
-    image: "burns_2.png",
-    variance: "Gallery • Tricky: Blurry & dark / Cool dim light / 51.0 × 24.7 (-21.1°) & 31.1 × 21.3 px (+18.1°)",
-    found: "Yes (2)",
-    badgeClass: "badge-pass",
-    time: "10.50s",
-    confidence: "MobileSAM (ViT-Tiny WASM) — 0.883 & 0.861 IoU (auto-enhanced)",
-    selfCheck: "0 px out / 0 px (0%)",
-    notes: "Multi-wound clean pass; covers both open red spots after CLAHE + bilateral enhancement and lists both healed pink scar ends as below threshold.",
-  },
-  {
-    image: "normal_48.png",
-    variance: "Gallery • Tricky: Healthy arm (no wound) / Soft indoor",
-    found: "No (Correct)",
-    badgeClass: "badge-pass",
-    time: "0.28s",
-    confidence: "Pre-screen rejected (no wound)",
-    selfCheck: "N/A",
-    notes: "Honest 'No wound could be detected on this image.' message; zero false band-aid placed.",
-  },
-  {
-    image: "abrasions_157.png",
-    variance: "Unseen Upload • Dark brown hairy shin / Indoor flash / 97.7 × 52.2 & 37.4 × 27.3 px / -23.5° & -25.1°",
-    found: "Yes (2)",
-    badgeClass: "badge-warn",
-    time: "10.34s",
-    confidence: "MobileSAM (ViT-Tiny WASM) — 0.962 & 0.911 IoU",
-    selfCheck: "1 px out / 157 px (4%)",
-    notes: "Amber warning shown for 1 remaining boundary red px; covers both dark-skin abrasions cleanly.",
-  },
-  {
-    image: "abrasions_135.png",
-    variance: "Unseen Upload • Medium skin 4-spot knee scrapes / 103.3×77, 83.7×51.6, 81.9×56.1, 39.1×39.5 px",
-    found: "Yes (4)",
-    badgeClass: "badge-warn",
-    time: "13.22s",
-    confidence: "MobileSAM (ViT-Tiny WASM) — 0.969, 0.939, 0.955, 0.936 IoU (enhanced)",
-    selfCheck: "4 px out / 2,744 px (24%)",
-    notes: "Amber warning shown for 4 boundary red px across 4 separate plasters.",
-  },
-  {
-    image: "laseration_54.png",
-    variance: "Unseen Upload • Fair skin forked L-cut / Bright indoor / 196.8 × 109.6 px / -72.4°",
-    found: "Yes",
-    badgeClass: "badge-warn",
-    time: "9.11s",
-    confidence: "MobileSAM (ViT-Tiny WASM) — 0.935 IoU",
-    selfCheck: "0 px out / 8,592 px (159%)",
-    notes: "Amber healthy-excess warning (159%); 0 red outside, but fitting one capsule over an L-shaped forked cut covers healthy skin inside the bend.",
-  },
-  {
-    image: "laseration_39.png",
-    variance: "Unseen Upload • Medium skin / Warm yellow light / 170.2 × 35.0 px / +13.4°",
-    found: "Yes",
-    badgeClass: "badge-warn",
-    time: "9.35s",
-    confidence: "MobileSAM (ViT-Tiny WASM) — 0.982 IoU (auto-enhanced)",
-    selfCheck: "1 px out / 0 px (0%)",
-    notes: "Amber warning shown for 1 edge pixel; sleek capsule matches warm yellow lighting accurately.",
-  },
-  {
-    image: "cut_7.png",
-    variance: "Unseen Upload • Light skin knuckle cut / Cool shadow / 105.0 × 30.0 & 37.6 × 16.2 px",
-    found: "Yes (2)",
-    badgeClass: "badge-pass",
-    time: "11.95s",
-    confidence: "MobileSAM (ViT-Tiny WASM) — 0.943 & 0.813 IoU (auto-enhanced)",
-    selfCheck: "0 px out / 4 px (0%)",
-    notes: "Multi-wound clean pass; edge-touching fingers rejected while knuckle cut & small secondary crease spot are covered cleanly.",
-  },
-  {
-    image: "abrasions_148.png",
-    variance: "Unseen Upload • Medium-tan forearm + side scratch / Indoor / 245.8 × 169.8 & 35.6 × 18.7 px",
-    found: "Yes (2)",
-    badgeClass: "badge-pass",
-    time: "10.59s",
-    confidence: "MobileSAM (ViT-Tiny WASM) — 0.965 & 0.911 IoU",
-    selfCheck: "0 px out / 12,310 px (62%)",
-    notes: "Multi-wound clean pass; clips smoothly along the top-left dark arm border with 0 background overhang and 0 red outside.",
-  },
-  {
-    image: "abrasions_55.png",
-    variance: "Unseen Upload • Light arm diffuse/shadowed scrape / 77.5 × 28.4 px / -2.7°",
-    found: "Yes",
-    badgeClass: "badge-warn",
-    time: "9.30s",
-    confidence: "Lab Region-Growing Fallback — confidence not measured",
-    selfCheck: "0 px out / 0 px (0%)",
-    notes: "Fallback runs honestly when MobileSAM fails verification; covers main upper linear abrasion without false shadow band; fainter lower diffuse redness missed.",
-  },
-  {
-    image: "normal_13.png",
-    variance: "Unseen Upload • Dark/blurry healthy arm (no wound)",
-    found: "No (Correct)",
-    badgeClass: "badge-pass",
-    time: "0.41s",
-    confidence: "Rejected (photo too dark or blurry)",
-    selfCheck: "N/A",
-    notes: "Honest dark/blurry warning shown; zero false band-aid placed.",
-  },
-];
-
-window.__reportSummaryHtml =
-  "<strong>Summary:</strong> <strong>14 / 14</strong> runs completed cleanly in headless Chromium (cold preload <strong>22.82s</strong>; warm inference <strong>9.11s – 13.22s</strong> on wounds, <strong>0.28s – 0.41s</strong> on healthy skin; zero background overhangs; <strong>0 / 2</strong> false positives on healthy arms). " +
-  "Strictly <strong>0 red pixels outside</strong> was achieved on <strong>8 / 12</strong> wound photos (plus <code>abrasions_55.png</code> via fallback = <strong>9 / 12</strong>); on <code>abrasions_14.png</code> (4 px), <code>abrasions_157.png</code> (1 px), <code>laseration_39.png</code> (1 px), and <code>abrasions_135.png</code> (4 px), small boundary tips triggered the honest amber partial-coverage banner rather than a false success banner.<br>" +
-  "<strong>Known Limits:</strong> " +
-  "(1) Concave/forked or wide curved wounds (<code>laseration_54.png</code>, <code>abrasions_20.png</code>) inevitably enclose healthy skin inside a convex band-aid capsule — reported transparently via the healthy-skin excess count and amber warning; " +
-  "(2) Soft edge feathering and skin clipping near dark borders can leave 1–4 boundary pixels slightly below the opacity threshold; " +
-  "(3) Faint diffuse scrapes (<code>abrasions_55.png</code>) or faded older bruises (<code>abrasions_14.png</code> upper elbow spot) may fall back to Lab region-growing (no fake IoU) or appear under faint secondary spot notes; " +
-  "(4) Heavy surrounding bruises/shadows (<code>laseration_4.png</code>) can still warm/darken sampled tint slightly despite Lab outlier filtering; " +
-  "(5) First-visit model download (~42.6 MB) takes ~20–23s cold and ~9–13s per wound image on CPU; " +
-  "(6) IoU numbers (0.813–0.982) are MobileSAM's internal predicted confidence estimates, not measured ground-truth accuracy.";
-
-function renderReportTable() {
-  const tbody = document.getElementById("reportTableBody");
-  const summary = document.getElementById("reportSummary");
-  if (!tbody || !summary) return;
-  tbody.innerHTML = TEST_REPORT_ROWS.map(
-    (r) => `
-      <tr>
-        <td><code>${r.image}</code></td>
-        <td>${r.variance}</td>
-        <td><span class="${r.badgeClass || "badge-pass"}">${r.found}</span></td>
-        <td>${r.time}</td>
-        <td>${r.confidence}</td>
-        <td>${r.selfCheck}</td>
-        <td>${r.notes}</td>
-      </tr>
-    `
-  ).join("");
-  summary.innerHTML = window.__reportSummaryHtml || "";
-}
-
-renderReportTable();
 selectImage("test_images/abrasions_14.png", "abrasions_14.png", VARIANCE_LABELS["abrasions_14.png"]).catch(
   console.error
 );
