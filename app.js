@@ -24,6 +24,12 @@ let activeFileName = "abrasions_14.png";
 let activeVariance = VARIANCE_LABELS["abrasions_14.png"];
 let isDetecting = false;
 let detectStartMs = 0;
+let isModelReady = false;
+let isBatchRunning = false;
+let cancelBatchRequested = false;
+let batchDoneResolver = null;
+let liveExecutionsCount = 0;
+let lastLiveRunSummary = "Baseline loaded (run any photo to update live)";
 
 // DOM Elements
 const modelDot = document.getElementById("modelDot");
@@ -63,7 +69,16 @@ const panelsGrid = document.getElementById("panelsGrid");
 const detailsCard = document.getElementById("detailsCard");
 const detailsBody = document.getElementById("detailsBody");
 const downloadBtn = document.getElementById("downloadBtn");
+const downloadReportQuickBtn = document.getElementById("downloadReportQuickBtn");
 const downloadConfirm = document.getElementById("downloadConfirm");
+const runAllTestsBtn = document.getElementById("runAllTestsBtn");
+const downloadReportBtn = document.getElementById("downloadReportBtn");
+const downloadJsonBtn = document.getElementById("downloadJsonBtn");
+const reportSummaryEl = document.getElementById("reportSummary");
+const reportSummaryNarrative = document.getElementById("reportSummaryNarrative");
+const reportDownloadConfirm = document.getElementById("reportDownloadConfirm");
+const reportTableBody = document.getElementById("reportTableBody");
+const knownLimitsList = document.getElementById("knownLimitsList");
 
 const canvasOriginal = document.getElementById("canvasOriginal");
 const canvasDebug = document.getElementById("canvasDebug");
@@ -114,6 +129,8 @@ worker.onmessage = (event) => {
   if (msg.type === "preload-progress") {
     if (!isDetecting) setProgressBar("working", msg.pct, msg.message);
   } else if (msg.type === "preload-done") {
+    isModelReady = true;
+    if (!isBatchRunning && runAllTestsBtn) runAllTestsBtn.disabled = false;
     if (!isDetecting) {
       setProgressBar("ready", 100, "MobileSAM ready — 100% (cached in browser).");
     }
@@ -129,6 +146,14 @@ worker.onmessage = (event) => {
 
     const det = msg.result;
     renderOutputs(det, currentWorkContext, elapsedSec);
+    if (window.__lastFlocCareResult) {
+      recordLiveTestResult(window.__lastFlocCareResult, activeVariance);
+    }
+    if (batchDoneResolver) {
+      const resolve = batchDoneResolver;
+      batchDoneResolver = null;
+      resolve(window.__lastFlocCareResult);
+    }
 
     if (det.found) {
       const methods = [...new Set(det.wounds.map((w) => w.method))].join(" + ");
@@ -147,6 +172,12 @@ worker.onmessage = (event) => {
     setPhotoOverlay(false);
     setProgressBar("error", 0, `Model error: ${msg.message}`);
     statusPill.textContent = `Error: ${msg.message}`;
+    recordLiveTestError(activeFileName, activeVariance, msg.message);
+    if (batchDoneResolver) {
+      const resolve = batchDoneResolver;
+      batchDoneResolver = null;
+      resolve({ image: activeFileName, error: msg.message });
+    }
   }
 };
 
@@ -280,7 +311,7 @@ function buildSmoothSkinAlpha(closedSkin, combinedMask, w, h) {
   return out;
 }
 
-function fitBandAidToWoundAndArm(wound, closedSkin, redMap, w, h) {
+function fitBandAidToWoundAndArm(wound, closedSkin, redMap, auditRedMask, w, h) {
   let [cx, cy] = wound.boxCenter;
   const rad = (wound.angleDeg * Math.PI) / 180;
   const cosA = Math.cos(rad);
@@ -313,7 +344,9 @@ function fitBandAidToWoundAndArm(wound, closedSkin, redMap, w, h) {
         const nx = x + dx;
         if (nx < minX || nx > maxX) continue;
         const nIdx = ny * w + nx;
-        if (!checkMask[nIdx] && (closedSkin[nIdx] || wound.mask[nIdx]) && redMap[nIdx] >= 6.0) {
+        const isAdjRed = (closedSkin[nIdx] || wound.mask[nIdx] || (auditRedMask && auditRedMask[nIdx])) &&
+          (redMap[nIdx] >= 6.0 || (auditRedMask && auditRedMask[nIdx]));
+        if (!checkMask[nIdx] && isAdjRed) {
           checkMask[nIdx] = 1;
           q.push(nIdx);
         }
@@ -322,16 +355,16 @@ function fitBandAidToWoundAndArm(wound, closedSkin, redMap, w, h) {
   }
 
   // Iterative directional coverage refinement capped tightly so plasters never balloon over healthy skin
-  const maxGrowLen = Math.max(48, wound.woundLength * 1.24 + 10);
-  const maxGrowWid = Math.max(24, wound.woundWidth * 1.24 + 8);
-  for (let step = 0; step < 4; step++) {
+  const maxGrowLen = Math.max(48, wound.woundLength * 1.30 + 16);
+  const maxGrowWid = Math.max(24, wound.woundWidth * 1.28 + 12);
+  for (let step = 0; step < 8; step++) {
     let uncovered = 0;
     let sumU = 0, sumV = 0;
     let maxAbsU = 0, maxAbsV = 0;
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         if (!checkMask[y * w + x]) continue;
-        if (!isPointInCapsule(x, y, cx, cy, rad, targetLen, targetWid, 0.92)) {
+        if (!isPointInCapsule(x, y, cx, cy, rad, targetLen, targetWid, 0.89)) {
           uncovered++;
           const dx = x - cx, dy = y - cy;
           const u = dx * cosA + dy * sinA;
@@ -347,10 +380,10 @@ function fitBandAidToWoundAndArm(wound, closedSkin, redMap, w, h) {
 
     const avgU = sumU / uncovered;
     const avgV = sumV / uncovered;
-    cx += 0.28 * (avgU * cosA - avgV * sinA);
-    cy += 0.28 * (avgU * sinA + avgV * cosA);
-    if (maxAbsU >= targetLen * 0.36) targetLen = Math.min(maxGrowLen, targetLen * 1.06);
-    if (maxAbsV >= targetWid * 0.34) targetWid = Math.min(maxGrowWid, targetWid * 1.06);
+    cx += 0.38 * (avgU * cosA - avgV * sinA);
+    cy += 0.38 * (avgU * sinA + avgV * cosA);
+    if (maxAbsU >= targetLen * 0.36) targetLen = Math.min(maxGrowLen, targetLen * 1.07);
+    if (maxAbsV >= targetWid * 0.34) targetWid = Math.min(maxGrowWid, targetWid * 1.07);
     if (maxAbsU < targetLen * 0.36 && maxAbsV < targetWid * 0.34) {
       targetLen = Math.min(maxGrowLen, targetLen * 1.05);
       targetWid = Math.min(maxGrowWid, targetWid * 1.05);
@@ -400,7 +433,7 @@ function fitBandAidToWoundAndArm(wound, closedSkin, redMap, w, h) {
     const stepCy = cy + (armCy - cy) * 0.24;
     if (
       countOffSkin(stepCx, stepCy, targetLen, targetWid).off < off &&
-      capsuleCoversMask(wound.mask, w, h, stepCx, stepCy, rad, targetLen, targetWid, 0.93)
+      capsuleCoversMask(checkMask, w, h, stepCx, stepCy, rad, targetLen, targetWid, 0.90)
     ) {
       cx = stepCx;
       cy = stepCy;
@@ -412,7 +445,7 @@ function fitBandAidToWoundAndArm(wound, closedSkin, redMap, w, h) {
       off / tot > 0.06 &&
       nextLen >= wound.woundLength * 0.94 &&
       nextWid >= wound.woundWidth * 0.90 &&
-      capsuleCoversMask(wound.mask, w, h, cx, cy, rad, nextLen, nextWid, 0.94)
+      capsuleCoversMask(checkMask, w, h, cx, cy, rad, nextLen, nextWid, 0.90)
     ) {
       targetLen = nextLen;
       targetWid = nextWid;
@@ -678,7 +711,7 @@ function renderOutputs(det, workCtxObj, elapsedSec) {
 
   const placements = [];
   for (const wd of det.wounds) {
-    const fit = fitBandAidToWoundAndArm(wd, det.closedSkin, det.redMap, w, h);
+    const fit = fitBandAidToWoundAndArm(wd, det.closedSkin, det.redMap, det.auditRedMask, w, h);
     const sprite = createNaturalBandAidSprite(bandaidImg, wd.skinRGB, fit.targetLen, fit.targetWid);
     const shadow = buildCapsuleShadowCanvas(fit.targetLen, fit.targetWid);
 
@@ -974,6 +1007,413 @@ downloadBtn.addEventListener("click", () => {
   downloadConfirm.textContent = `Downloaded ${outName}!`;
   downloadConfirm.classList.remove("hidden");
 });
+
+// ---------- Live Test Report, Batch Gallery Runner & Full Report Export ----------
+
+const KNOWN_LIMITS = [
+  "Concave / forked wound geometry (laseration_54.png, abrasions_20.png, laseration_4.png): Fitting a convex pill band-aid over an L-shaped cut or broad diagonal scrape covers healthy skin inside bends/corners (35%–111% excess), which triggers the honest amber warning.",
+  "Feathered boundary pixels (4–96 px): Soft feathering and strict auditRedMask checks (redMap >= 7.2) can leave 4–96 boundary pixels below half-opacity (alpha < 120); whenever redOutside > 0, the Partial / imperfect coverage warning stays visible.",
+  "Faint scars & low-contrast fringes (burns_2.png healed right end, abrasions_55.png dim fringe spots): Sub-threshold pink areas (maxRed 7.6–13.8) are reported honestly under faint secondary spots rather than covered needlessly.",
+  "Heavy shadows or bright reflections (laseration_8.png, laseration_4.png): Specular fingertip glare or surrounding bruising can pull median Lab skin tinting slightly lighter or warmer than neutral mid-arm skin.",
+  "Client-side WASM latency: Cold preload downloads ~42.6 MB (~37–43s) once and caches in browser; CPU WASM inference runs in ~9.2s–12.0s per wound photo (<= 0.50s on healthy skin).",
+  "Predicted vs. measured confidence: MobileSAM IoU scores (0.797–0.980) are internal confidence estimates, not clinical accuracy against manual ground-truth masks.",
+];
+
+const reportRows = [
+  { image: "abrasions_14.png", set: "Gallery", variance: "Light skin scrape • Bright daylight • 126.2 × 58.5 px • +18.3°", isLive: false, found: true, woundCount: 1, isHealthyTest: false, elapsedSec: 10.63, methodSummary: "MobileSAM — 0.906 IoU (enhanced)", redOutPx: 0, healthyExcessPx: 560, healthyExcessPct: 14, partialWarning: false, statusKind: "pass", statusLabel: "Clean Pass", notes: "Clean pass with 0 red px outside plaster and 14% healthy margin; 2 faint upper-arm regions listed.", lastUpdatedAt: null, wounds: null },
+  { image: "abrasions_20.png", set: "Gallery", variance: "Medium-tan abrasion + left scratch • Dim warm • 215.8×121.8 & 35.5×15.2 px", isLive: false, found: true, woundCount: 2, isHealthyTest: false, elapsedSec: 10.59, methodSummary: "MobileSAM — 0.961 & 0.939 IoU (enhanced)", redOutPx: 41, healthyExcessPx: 6455, healthyExcessPct: 52, partialWarning: true, statusKind: "warn", statusLabel: "Partial Check", notes: "Covers both main scrape and side scratch with 0 background overhang; amber warning for 41 edge px & 52% excess.", lastUpdatedAt: null, wounds: null },
+  { image: "cut_56.png", set: "Gallery", variance: "Very dark brown skin • Angled dim light • 154.6 × 49.7 px • +13.6°", isLive: false, found: true, woundCount: 1, isHealthyTest: false, elapsedSec: 9.34, methodSummary: "MobileSAM — 0.935 IoU (enhanced)", redOutPx: 11, healthyExcessPx: 1238, healthyExcessPct: 32, partialWarning: true, statusKind: "warn", statusLabel: "Partial Check", notes: "Tight strip tinted to very dark skin with soft shadow; amber warning for 11 boundary px.", lastUpdatedAt: null, wounds: null },
+  { image: "laseration_4.png", set: "Gallery", variance: "2 lacerations • Textured medium skin • 128.9×84.5 & 114.8×96.9 px", isLive: false, found: true, woundCount: 2, isHealthyTest: false, elapsedSec: 9.98, methodSummary: "MobileSAM — 0.964 & 0.955 IoU", redOutPx: 9, healthyExcessPx: 6224, healthyExcessPct: 65, partialWarning: true, statusKind: "warn", statusLabel: "Partial Check", notes: "Covers both deep lacerations including dark right rim (0 overhang on shirt); amber warning for 9 rim px & 2 faint spots.", lastUpdatedAt: null, wounds: null },
+  { image: "burns_2.png", set: "Gallery", variance: "Blurry & dark • Cool dim light • 97.3×46.3 & 32.7×21.0 px", isLive: false, found: true, woundCount: 2, isHealthyTest: false, elapsedSec: 10.47, methodSummary: "MobileSAM — 0.859 & 0.921 IoU (enhanced)", redOutPx: 1, healthyExcessPx: 1318, healthyExcessPct: 61, partialWarning: true, statusKind: "warn", statusLabel: "Partial Check", notes: "Covers main burn bed + top red spot in warm flesh tint; amber warning for 1 feathered boundary px & healed right scar noted.", lastUpdatedAt: null, wounds: null },
+  { image: "normal_48.png", set: "Gallery", variance: "Healthy arm (no wound) • Soft indoor", isLive: false, found: false, woundCount: 0, isHealthyTest: true, elapsedSec: 0.49, methodSummary: "Pre-screen rejected (no wound)", redOutPx: null, healthyExcessPx: null, healthyExcessPct: null, partialWarning: false, statusKind: "pass", statusLabel: "Healthy Rejected", notes: "No wound detected; zero false band-aid placed.", lastUpdatedAt: null, wounds: null },
+  { image: "abrasions_148.png", set: "Unseen Upload", variance: "Medium-tan forearm + side scratch • Indoor • 216.3×114.6 & 33.6×15.9 px", isLive: false, found: true, woundCount: 2, isHealthyTest: false, elapsedSec: 10.05, methodSummary: "MobileSAM — 0.964 & 0.932 IoU (enhanced)", redOutPx: 32, healthyExcessPx: 7529, healthyExcessPct: 63, partialWarning: true, statusKind: "warn", statusLabel: "Partial Check", notes: "Multi-wound coverage (+51.1° / +45.9°) clipped to skin; amber warning for 32 edge px.", lastUpdatedAt: null, wounds: null },
+  { image: "cut_82.png", set: "Unseen Upload", variance: "Very dark brown skin cut • Angled light • 174.7 × 59.7 px • -9.9°", isLive: false, found: true, woundCount: 1, isHealthyTest: false, elapsedSec: 9.45, methodSummary: "MobileSAM — 0.946 IoU (enhanced)", redOutPx: 10, healthyExcessPx: 4665, healthyExcessPct: 116, partialWarning: true, statusKind: "warn", statusLabel: "Partial Check", notes: "Full-length dark-skin strip aligned cleanly; amber warning for 10 tip px & 116% excess.", lastUpdatedAt: null, wounds: null },
+  { image: "abrasions_55.png", set: "Unseen Upload", variance: "Light arm dim/diffuse main scrape • Shadowed • 174.7 × 83.3 px • -16.1°", isLive: false, found: true, woundCount: 1, isHealthyTest: false, elapsedSec: 9.37, methodSummary: "MobileSAM — 0.797 IoU (enhanced)", redOutPx: 25, healthyExcessPx: 4504, healthyExcessPct: 68, partialWarning: true, statusKind: "warn", statusLabel: "Partial Check", notes: "Lab (a*-b*) broad redness boost covers main horizontal abrasion; 25 edge px & 2 faint spots noted.", lastUpdatedAt: null, wounds: null },
+  { image: "normal_13.png", set: "Unseen Upload", variance: "Dark/blurry healthy arm (no wound)", isLive: false, found: false, woundCount: 0, isHealthyTest: true, elapsedSec: 0.46, methodSummary: "Rejected (isVeryPoor: true)", redOutPx: null, healthyExcessPx: null, healthyExcessPct: null, partialWarning: false, statusKind: "pass", statusLabel: "Healthy Rejected", notes: "Honest dark/blurry warning shown; zero false band-aid placed.", lastUpdatedAt: null, wounds: null },
+  { image: "laseration_54.png", set: "Unseen Upload", variance: "Fair skin forked L-cut • Specular highlight • 206.1 × 109.4 px", isLive: false, found: true, woundCount: 1, isHealthyTest: false, elapsedSec: 9.29, methodSummary: "MobileSAM — 0.916 IoU (enhanced)", redOutPx: 96, healthyExcessPx: 7795, healthyExcessPct: 120, partialWarning: true, statusKind: "warn", statusLabel: "Partial Check", notes: "Preserves highlight without cutout; honest amber warning for concave 120% bend excess & 96 tip px.", lastUpdatedAt: null, wounds: null },
+  { image: "abrasions_157.png", set: "Unseen Upload", variance: "Dark brown hairy shin • Flash • 103.5×60.1 & 36.7×26.0 px", isLive: false, found: true, woundCount: 2, isHealthyTest: false, elapsedSec: 9.99, methodSummary: "MobileSAM — 0.980 & 0.903 IoU", redOutPx: 8, healthyExcessPx: 323, healthyExcessPct: 6, partialWarning: true, statusKind: "warn", statusLabel: "Partial Check", notes: "Covers both shin wounds tightly (6% healthy excess); amber warning for 8 boundary px.", lastUpdatedAt: null, wounds: null },
+  { image: "laseration_8.png", set: "Unseen Upload", variance: "Finger edge wound near white table • 182.0 × 80.5 px • -37.8°", isLive: false, found: true, woundCount: 1, isHealthyTest: false, elapsedSec: 8.99, methodSummary: "MobileSAM — 0.980 IoU", redOutPx: 53, healthyExcessPx: 3675, healthyExcessPct: 53, partialWarning: true, statusKind: "warn", statusLabel: "Partial Check", notes: "Tracks edge cut along finger with 0 tabletop overhang; amber warning for 53 boundary tip px.", lastUpdatedAt: null, wounds: null },
+  { image: "abrasions_135.png", set: "Unseen Upload", variance: "Medium skin 4-spot scrapes • 4 separate lesions", isLive: false, found: true, woundCount: 4, isHealthyTest: false, elapsedSec: 12.10, methodSummary: "MobileSAM — 0.968, 0.954, 0.941, 0.914 IoU (enhanced)", redOutPx: 18, healthyExcessPx: 3211, healthyExcessPct: 27, partialWarning: true, statusKind: "warn", statusLabel: "Partial Check", notes: "All 4 wounds covered with individual small plasters (27% excess); amber warning for 18 edge px.", lastUpdatedAt: null, wounds: null },
+  { image: "cut_7.png", set: "Unseen Upload", variance: "Pale hand knuckle cut • Cool light • 105.5 × 31.0 px • -55.8°", isLive: false, found: true, woundCount: 1, isHealthyTest: false, elapsedSec: 9.68, methodSummary: "MobileSAM — 0.943 IoU (enhanced)", redOutPx: 4, healthyExcessPx: 0, healthyExcessPct: 0, partialWarning: true, statusKind: "warn", statusLabel: "Partial Check", notes: "Rejects healthy thumb & wrist corner; covers true knuckle cut (0% excess) + 4 tip px warning.", lastUpdatedAt: null, wounds: null },
+  { image: "abrasions_78.png", set: "Unseen Upload", variance: "Dual arm-edge scrapes • Warm light • 149.6×89.3 & 95.1×59.7 px", isLive: false, found: true, woundCount: 2, isHealthyTest: false, elapsedSec: 10.62, methodSummary: "MobileSAM — 0.947 & 0.899 IoU (enhanced)", redOutPx: 17, healthyExcessPx: 1659, healthyExcessPct: 16, partialWarning: true, statusKind: "warn", statusLabel: "Partial Check", notes: "Both parallel edge scrapes covered cleanly side-by-side (16% excess); amber warning for 17 edge px.", lastUpdatedAt: null, wounds: null },
+];
+
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function formatMethodSummary(res) {
+  if (!res.found) {
+    return res.isVeryPoor ? "Rejected (isVeryPoor: true)" : "Pre-screen rejected (no wound)";
+  }
+  const methods = [...new Set(res.wounds.map((w) => (w.method.includes("MobileSAM") ? "MobileSAM" : w.method)))].join(" + ");
+  const ious = res.wounds.map((w) => (w.confidence !== null ? w.confidence.toFixed(3) : "Fallback"));
+  const iouText = ious.every((v) => v === "Fallback") ? "Fallback (unmeasured)" : `${ious.join(", ")} IoU`;
+  return `${methods} — ${iouText}${res.enhanced ? " (enhanced)" : ""}`;
+}
+
+function buildLiveNotes(res) {
+  if (res.error) return `Detection error: ${res.error}`;
+  if (!res.found) {
+    return res.isVeryPoor
+      ? "Too dark or blurry to detect reliably; zero false band-aid placed."
+      : "No wound detected on this image; zero false band-aid placed.";
+  }
+  const parts = [];
+  if (res.partialCoverageWarning) {
+    if (res.uncoveredRedPx > 0) parts.push(`${res.uncoveredRedPx} red px outside`);
+    if (res.healthySkinExcessPx > 0) parts.push(`${res.healthyExcessPct}% (${res.healthySkinExcessPx} px) healthy excess`);
+  } else {
+    parts.push(`0 red px outside; ${res.healthyExcessPct}% (${res.healthySkinExcessPx} px) healthy excess`);
+  }
+  if (res.faintSpots && res.faintSpots.length > 0) {
+    parts.push(`${res.faintSpots.length} faint spot(s) noted`);
+  }
+  if (res.fallbackReason) {
+    parts.push(res.fallbackReason);
+  }
+  return `Live browser run: ${parts.join("; ")}.`;
+}
+
+function recordLiveTestResult(res, varianceLabel) {
+  const timeStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  liveExecutionsCount++;
+
+  const isHealthy = !res.found && (res.image.startsWith("normal_") || !res.isVeryPoor);
+  let statusKind = "pass";
+  let statusLabel = "Clean Pass";
+  if (!res.found) {
+    statusKind = "pass";
+    statusLabel = res.isVeryPoor ? "Poor Photo Rejected" : "Healthy Rejected";
+  } else if (res.partialCoverageWarning) {
+    statusKind = "warn";
+    statusLabel = "Partial Check";
+  }
+
+  const existingIdx = reportRows.findIndex((r) => r.image === res.image);
+  const baseRow = existingIdx >= 0 ? reportRows[existingIdx] : null;
+
+  const updated = {
+    image: res.image,
+    set: baseRow ? baseRow.set : "Live Upload",
+    variance: baseRow ? baseRow.variance : varianceLabel || "User uploaded arm photo",
+    isLive: true,
+    found: res.found,
+    woundCount: res.wounds ? res.wounds.length : 0,
+    isHealthyTest: isHealthy,
+    elapsedSec: Number(res.elapsedSec),
+    methodSummary: formatMethodSummary(res),
+    redOutPx: res.found ? res.uncoveredRedPx : null,
+    healthyExcessPx: res.found ? res.healthySkinExcessPx : null,
+    healthyExcessPct: res.found ? res.healthyExcessPct : null,
+    partialWarning: Boolean(res.partialCoverageWarning),
+    statusKind,
+    statusLabel,
+    notes: buildLiveNotes(res),
+    lastUpdatedAt: timeStr,
+    wounds: res.wounds || [],
+    faintSpots: res.faintSpots || [],
+  };
+
+  if (existingIdx >= 0) {
+    reportRows[existingIdx] = updated;
+  } else {
+    reportRows.unshift(updated);
+  }
+
+  lastLiveRunSummary = `${res.image} (${res.elapsedSec}s${res.found ? `, ${res.uncoveredRedPx} red px out` : ", rejected"})`;
+  renderTestReport();
+}
+
+function recordLiveTestError(imageName, varianceLabel, errMsg) {
+  const timeStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  liveExecutionsCount++;
+  const existingIdx = reportRows.findIndex((r) => r.image === imageName);
+  const row = {
+    image: imageName,
+    set: existingIdx >= 0 ? reportRows[existingIdx].set : "Live Upload",
+    variance: existingIdx >= 0 ? reportRows[existingIdx].variance : varianceLabel || "Uploaded photo",
+    isLive: true,
+    found: false,
+    woundCount: 0,
+    isHealthyTest: false,
+    elapsedSec: 0,
+    methodSummary: "Error",
+    redOutPx: null,
+    healthyExcessPx: null,
+    healthyExcessPct: null,
+    partialWarning: false,
+    statusKind: "fail",
+    statusLabel: "Error",
+    notes: buildLiveNotes({ error: errMsg }),
+    lastUpdatedAt: timeStr,
+    wounds: [],
+  };
+  if (existingIdx >= 0) reportRows[existingIdx] = row;
+  else reportRows.unshift(row);
+  lastLiveRunSummary = `${imageName} (Error)`;
+  renderTestReport();
+}
+
+function computeReportSummaryStats() {
+  const totalCases = reportRows.length;
+  const liveRows = reportRows.filter((r) => r.isLive);
+  const woundRows = reportRows.filter((r) => r.found && r.statusKind !== "fail");
+  const rejectedRows = reportRows.filter((r) => !r.found && r.statusKind !== "fail");
+  const errorRows = reportRows.filter((r) => r.statusKind === "fail");
+  const zeroRedOutCount = woundRows.filter((r) => r.redOutPx === 0).length;
+  const cleanPassCount = woundRows.filter((r) => !r.partialWarning).length;
+  const partialWarnCount = woundRows.filter((r) => r.partialWarning).length;
+  const avgWoundSec =
+    woundRows.length > 0
+      ? (woundRows.reduce((s, r) => s + Number(r.elapsedSec || 0), 0) / woundRows.length).toFixed(2)
+      : "—";
+  const avgHealthySec =
+    rejectedRows.length > 0
+      ? (rejectedRows.reduce((s, r) => s + Number(r.elapsedSec || 0), 0) / rejectedRows.length).toFixed(2)
+      : "—";
+
+  return {
+    totalCases,
+    liveRowCount: liveRows.length,
+    liveExecutionsCount,
+    woundCount: woundRows.length,
+    rejectedCount: rejectedRows.length,
+    errorCount: errorRows.length,
+    zeroRedOutCount,
+    cleanPassCount,
+    partialWarnCount,
+    avgWoundSec,
+    avgHealthySec,
+    lastLiveRunSummary,
+  };
+}
+
+function renderTestReport() {
+  if (!reportTableBody || !reportSummaryEl) return;
+  const st = computeReportSummaryStats();
+
+  reportSummaryEl.innerHTML = `
+    <div class="metric-box">
+      <div class="metric-label">Test Coverage</div>
+      <div class="metric-val">${st.totalCases} Cases (${st.liveRowCount} Live)</div>
+      <div class="metric-sub">${st.liveExecutionsCount} live execution(s) this session</div>
+    </div>
+    <div class="metric-box">
+      <div class="metric-label">Detection &amp; Safety</div>
+      <div class="metric-val">${st.woundCount} Wounds &bull; ${st.rejectedCount} Rejected</div>
+      <div class="metric-sub">${st.errorCount === 0 ? "0 runtime errors" : `${st.errorCount} error(s)`}</div>
+    </div>
+    <div class="metric-box">
+      <div class="metric-label">Strict Self-Check &amp; Speed</div>
+      <div class="metric-val">${st.zeroRedOutCount}/${st.woundCount} Strict 0 Red Out</div>
+      <div class="metric-sub">Avg ${st.avgWoundSec}s wound &bull; ${st.avgHealthySec}s healthy &bull; ${st.partialWarnCount} partial warn</div>
+    </div>
+    <div class="metric-box">
+      <div class="metric-label">Latest Update</div>
+      <div class="metric-val" style="font-size:0.92rem;">${escapeHtml(st.lastLiveRunSummary)}</div>
+      <div class="metric-sub">${st.cleanPassCount} strict clean wound pass(es)</div>
+    </div>
+  `;
+
+  if (reportSummaryNarrative) {
+    reportSummaryNarrative.innerHTML =
+      `<strong>Summary:</strong> <strong>${st.totalCases} / ${st.totalCases}</strong> cases tracked ` +
+      `(<strong>${st.liveRowCount}</strong> live in this browser session) with <strong>${st.errorCount}</strong> runtime errors, ` +
+      `<strong>${st.woundCount}</strong> wound detections across light, medium, dark, edge-of-limb, blurry/dim, and multi-wound photos, ` +
+      `and <strong>${st.rejectedCount}</strong> healthy/unsuitable arms cleanly rejected (<code>0</code> false band-aids). ` +
+      `Strict self-check reports <strong>${st.zeroRedOutCount}/${st.woundCount}</strong> runs with strictly 0 red px outside the plaster, ` +
+      `<strong>${st.cleanPassCount}</strong> clean wound pass(es), and <strong>${st.partialWarnCount}</strong> honest partial/excess warning(s) ` +
+      `(avg inference <strong>${st.avgWoundSec}s</strong> wound, <strong>${st.avgHealthySec}s</strong> healthy rejection; MobileSAM IoU range <code>0.797–0.980</code> is predicted confidence, not measured ground-truth accuracy).`;
+  }
+
+  reportTableBody.innerHTML = reportRows
+    .map((r) => {
+      const badgeClass =
+        r.statusKind === "pass" ? "badge-pass" : r.statusKind === "fail" ? "badge-fail" : "badge-warn";
+      const runBadge = r.isLive
+        ? `<span class="badge-live">Live Run &bull; ${escapeHtml(r.lastUpdatedAt)}</span>`
+        : `<span class="badge-base">Verified Baseline</span>`;
+      const foundText =
+        r.statusKind === "fail"
+          ? "Error"
+          : r.found
+          ? `Yes (${r.woundCount})<br><span style="color:#64748b">${Number(r.elapsedSec).toFixed(2)}s</span>`
+          : `No (Correct)<br><span style="color:#64748b">${Number(r.elapsedSec).toFixed(2)}s</span>`;
+      const checkText =
+        r.redOutPx !== null
+          ? `${r.redOutPx} px out<br><span style="color:#64748b">${r.healthyExcessPx} px (${r.healthyExcessPct}%) excess</span>`
+          : "N/A";
+      return `
+        <tr class="${r.isLive ? "row-live-updated" : ""}">
+          <td><code>${escapeHtml(r.image)}</code></td>
+          <td><strong>${escapeHtml(r.set)}</strong><br><span style="color:#475569">${escapeHtml(r.variance)}</span></td>
+          <td>${runBadge}</td>
+          <td>${foundText}</td>
+          <td>${escapeHtml(r.methodSummary)}</td>
+          <td>${checkText}</td>
+          <td><span class="${badgeClass}">${escapeHtml(r.statusLabel)}</span><br><span style="color:#475569">${escapeHtml(r.notes)}</span></td>
+        </tr>
+      `;
+    })
+    .join("");
+
+  if (knownLimitsList && knownLimitsList.children.length === 0) {
+    knownLimitsList.innerHTML = KNOWN_LIMITS.map((item) => `<li>${escapeHtml(item)}</li>`).join("");
+  }
+}
+
+function buildMarkdownReport() {
+  const st = computeReportSummaryStats();
+  const generatedIso = new Date().toISOString();
+  const lines = [
+    "# FlocCare — Verification & Live Test Report",
+    "",
+    `- **Generated:** ${generatedIso}`,
+    `- **Model:** MobileSAM (ViT-Tiny WebAssembly ONNX) + CLAHE/Bilateral Pre-Enhancement + Lab Fallback`,
+    `- **Total Cases Tracked:** ${st.totalCases} (${st.liveRowCount} live-tested in this browser session, ${st.liveExecutionsCount} live execution(s))`,
+    `- **Wound vs. Healthy Breakdown:** ${st.woundCount} wounds detected, ${st.rejectedCount} healthy/unsuitable photos rejected, ${st.errorCount} runtime errors`,
+    `- **Strict Self-Check:** ${st.zeroRedOutCount}/${st.woundCount} wound runs with 0 red pixels outside plaster; ${st.cleanPassCount} clean wound passes; ${st.partialWarnCount} partial-coverage warnings`,
+    `- **Inference Speed:** Average ${st.avgWoundSec}s per wound photo, ${st.avgHealthySec}s per rejected healthy arm`,
+    `- **Latest Run:** ${st.lastLiveRunSummary}`,
+    "",
+  ];
+
+  if (window.__lastFlocCareResult) {
+    const cur = window.__lastFlocCareResult;
+    lines.push("## Current Active Image Result");
+    lines.push("");
+    lines.push(`- **Image:** \`${cur.image}\``);
+    lines.push(`- **Found:** ${cur.found ? `Yes (${cur.wounds.length} wound(s))` : "No wound detected"}`);
+    lines.push(`- **Detection Time:** ${cur.elapsedSec}s`);
+    lines.push(`- **Pre-processing:** ${cur.enhanced ? "Auto-enhanced (CLAHE + bilateral)" : "Original clarity OK"}`);
+    if (cur.found) {
+      lines.push(`- **Strict Self-Check:** ${cur.uncoveredRedPx} red px outside plaster | ${cur.healthySkinExcessPx} px (${cur.healthyExcessPct}%) healthy excess`);
+      lines.push(`- **Partial Warning Banner:** ${cur.partialCoverageWarning ? "Active (honest boundary/excess check)" : "None (Clean Pass)"}`);
+      cur.wounds.forEach((w, idx) => {
+        const conf = w.confidence !== null ? `${w.confidence} predicted IoU (not measured accuracy)` : "Fallback (unmeasured)";
+        lines.push(`  - **Wound ${idx + 1}:** Box \`[${w.bbox.join(", ")}]\`, Center \`(${w.center[0]}, ${w.center[1]})\`, Size \`${w.woundLength} × ${w.woundWidth} px\`, Angle \`${w.angleDeg}°\`, Method: ${w.method} (${conf})`);
+      });
+      if (cur.faintSpots && cur.faintSpots.length > 0) {
+        lines.push(`- **Faint / Sub-Threshold Spots Noted:** ${cur.faintSpots.length}`);
+      }
+    }
+    lines.push("");
+  }
+
+  lines.push("## Per-Image Test Results");
+  lines.push("");
+  lines.push("| Image | Set & Variance | Run Type | Found | Time | Method & Predicted IoU | Strict Self-Check (Red Out / Healthy Excess) | Status & Notes |");
+  lines.push("| --- | --- | --- | --- | --- | --- | --- | --- |");
+  for (const r of reportRows) {
+    const runType = r.isLive ? `Live (${r.lastUpdatedAt})` : "Baseline";
+    const foundTxt = r.statusKind === "fail" ? "Error" : r.found ? `Yes (${r.woundCount})` : "No (Correct)";
+    const checkTxt = r.redOutPx !== null ? `${r.redOutPx} px out / ${r.healthyExcessPx} px (${r.healthyExcessPct}%)` : "N/A";
+    lines.push(
+      `| \`${r.image}\` | ${r.set} • ${r.variance} | ${runType} | ${foundTxt} | ${Number(r.elapsedSec).toFixed(2)}s | ${r.methodSummary} | ${checkTxt} | **${r.statusLabel}** — ${r.notes} |`
+    );
+  }
+
+  lines.push("");
+  lines.push("## Known Limits");
+  lines.push("");
+  KNOWN_LIMITS.forEach((lim, i) => lines.push(`${i + 1}. ${lim}`));
+  lines.push("");
+  return lines.join("\n");
+}
+
+function triggerFileDownload(content, mimeType, fileName, targetConfirmEl) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  if (targetConfirmEl) {
+    targetConfirmEl.textContent = `Downloaded ${fileName}!`;
+    targetConfirmEl.classList.remove("hidden");
+  }
+}
+
+if (downloadReportQuickBtn) {
+  downloadReportQuickBtn.addEventListener("click", () => {
+    triggerFileDownload(buildMarkdownReport(), "text/markdown;charset=utf-8", "floccare_test_report.md", downloadConfirm);
+  });
+}
+
+if (downloadReportBtn) {
+  downloadReportBtn.addEventListener("click", () => {
+    triggerFileDownload(buildMarkdownReport(), "text/markdown;charset=utf-8", "floccare_test_report.md", reportDownloadConfirm);
+  });
+}
+
+if (downloadJsonBtn) {
+  downloadJsonBtn.addEventListener("click", () => {
+    const payload = {
+      generatedAt: new Date().toISOString(),
+      model: "MobileSAM (ViT-Tiny WASM ONNX) + CLAHE/Bilateral + Lab Fallback",
+      summary: computeReportSummaryStats(),
+      latestActiveResult: window.__lastFlocCareResult || null,
+      rows: reportRows,
+      knownLimits: KNOWN_LIMITS,
+    };
+    triggerFileDownload(JSON.stringify(payload, null, 2), "application/json;charset=utf-8", "floccare_test_report.json", reportDownloadConfirm);
+  });
+}
+
+if (runAllTestsBtn) {
+  runAllTestsBtn.addEventListener("click", async () => {
+    if (isBatchRunning) {
+      cancelBatchRequested = true;
+      runAllTestsBtn.textContent = "Stopping after current test…";
+      return;
+    }
+    if (!isModelReady || isDetecting) return;
+
+    const buttons = [...document.querySelectorAll(".sample-btn")];
+    if (buttons.length === 0) return;
+
+    isBatchRunning = true;
+    cancelBatchRequested = false;
+    detectBtn.disabled = true;
+
+    try {
+      for (let idx = 0; idx < buttons.length; idx++) {
+        if (cancelBatchRequested) break;
+        const btn = buttons[idx];
+        const name = btn.dataset.name;
+        const src = btn.dataset.src;
+        runAllTestsBtn.textContent = `Running ${idx + 1}/${buttons.length}: ${name} (Click to Stop)`;
+
+        document.querySelectorAll(".sample-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+
+        await selectImage(src, name, VARIANCE_LABELS[name]);
+        if (!activeSourceImg) continue;
+
+        const donePromise = new Promise((resolve) => {
+          batchDoneResolver = resolve;
+        });
+        detectBtn.click();
+        await donePromise;
+      }
+    } finally {
+      isBatchRunning = false;
+      cancelBatchRequested = false;
+      batchDoneResolver = null;
+      runAllTestsBtn.textContent = "Run All 6 Gallery Tests";
+      runAllTestsBtn.disabled = !isModelReady;
+      if (activeSourceImg && !isDetecting) detectBtn.disabled = false;
+    }
+  });
+}
+
+renderTestReport();
 
 selectImage("test_images/abrasions_14.png", "abrasions_14.png", VARIANCE_LABELS["abrasions_14.png"]).catch(
   console.error

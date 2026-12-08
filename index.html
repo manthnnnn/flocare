@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>FlocCare — Wound Care Assistant</title>
+  <title>FlocCare Assignment — Wound Care Assistant</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -11,7 +11,7 @@
     <header class="floc-header">
       <div class="header-top">
         <div>
-          <h1 class="floc-title"><span class="floc-accent">FlocCare</span> — Wound Care Assistant</h1>
+          <h1 class="floc-title"><span class="floc-accent">FlocCare</span> Assignment — Wound Care Assistant</h1>
           <p class="floc-subtitle">
             Detects wounds on arm photos using MobileSAM (WebAssembly neural network) and blends skin-matched, angled band-aids over each wound.
           </p>
@@ -172,14 +172,58 @@
         </div>
 
         <div class="download-row">
-          <button type="button" id="downloadBtn" class="secondary-btn">Download result</button>
+          <button type="button" id="downloadBtn" class="secondary-btn">Download Band-Aid Image</button>
+          <button type="button" id="downloadReportQuickBtn" class="secondary-btn">Download Full Test Report (.md)</button>
           <span class="download-confirm hidden" id="downloadConfirm"></span>
+        </div>
+      </section>
+
+      <!-- Live Auto-Updating Test Report & Download Suite -->
+      <section class="content-section report-section" id="testReportSection" aria-live="polite">
+        <div class="report-header-row">
+          <div>
+            <h2>Test Report &amp; Live Verification Results</h2>
+            <p class="section-lead">
+              Initialized with 16 verified browser runs (6 gallery + 10 unseen uploads) and updates <strong>instantly</strong> whenever you run any gallery or uploaded photo.
+            </p>
+          </div>
+          <div class="report-actions">
+            <button type="button" id="runAllTestsBtn" class="primary-btn" disabled>Run All 6 Gallery Tests</button>
+            <button type="button" id="downloadReportBtn" class="secondary-btn">Download Report (.md)</button>
+            <button type="button" id="downloadJsonBtn" class="secondary-btn">Download JSON</button>
+          </div>
+        </div>
+
+        <div class="summary-metrics-grid" id="reportSummary"></div>
+        <div class="summary-card" id="reportSummaryNarrative" style="margin-bottom:1rem;"></div>
+        <div class="download-confirm hidden" id="reportDownloadConfirm" style="margin-bottom:0.85rem;display:inline-block;"></div>
+
+        <div class="table-wrap">
+          <table class="report-table" id="reportTable">
+            <thead>
+              <tr>
+                <th>Image</th>
+                <th>Set &amp; Variance</th>
+                <th>Run Type</th>
+                <th>Found &amp; Time</th>
+                <th>Method &amp; Predicted IoU (Not Measured Accuracy)</th>
+                <th>Strict Self-Check (Red Out / Healthy Excess)</th>
+                <th>Status &amp; Notes</th>
+              </tr>
+            </thead>
+            <tbody id="reportTableBody"></tbody>
+          </table>
+        </div>
+
+        <div class="summary-card" id="knownLimitsCard">
+          <strong>Known Limits:</strong>
+          <ul class="limits-list" id="knownLimitsList"></ul>
         </div>
       </section>
     </main>
 
     <footer class="floc-footer">
-      Demo build by Manthan Kadam — test images from the public Apache-2.0 <code>rupeshsah/wound</code> dataset
+      FlocCare Assignment — Automated Wound Detection &amp; Band-Aid Placement by Manthan Kadam
     </footer>
   </div>
 

@@ -1,0 +1,907 @@
+{
+  "preload_sec": 22.52,
+  "results": [
+    {
+      "set": "Gallery",
+      "image": "abrasions_14.png",
+      "found": true,
+      "enhanced": true,
+      "fallbackReason": null,
+      "partialCoverageWarning": false,
+      "uncoveredRedPx": 0,
+      "healthySkinExcessPx": 560,
+      "healthyExcessPct": 14,
+      "faintSpots": [
+        {
+          "bbox": [
+            145,
+            58,
+            177,
+            192
+          ],
+          "boxCenter": [
+            252.57750302936716,
+            166.86980330543568
+          ],
+          "woundLength": 223.3209790169622,
+          "woundWidth": 124.44594302592223,
+          "maxRed": 11.4,
+          "area": 4878
+        },
+        {
+          "bbox": [
+            228,
+            82,
+            39,
+            36
+          ],
+          "boxCenter": [
+            248.81924344706277,
+            97.03875938903997
+          ],
+          "woundLength": 37.34642944360852,
+          "woundWidth": 35.11136498938599,
+          "maxRed": 10.9,
+          "area": 961
+        }
+      ],
+      "elapsedSec": 10.63,
+      "wounds": [
+        {
+          "method": "MobileSAM (ViT-Tiny WASM)",
+          "confidence": 0.906,
+          "bbox": [
+            106,
+            140,
+            123,
+            63
+          ],
+          "center": [
+            170.5,
+            164.5
+          ],
+          "woundLength": 126.2,
+          "woundWidth": 58.5,
+          "angleDeg": 18.3
+        }
+      ],
+      "statusPill": "Done \u2014 wound detected in 10.63s via MobileSAM (ViT-Tiny WASM).",
+      "sawPhotoOverlay": true
+    },
+    {
+      "set": "Gallery",
+      "image": "abrasions_20.png",
+      "found": true,
+      "enhanced": true,
+      "fallbackReason": null,
+      "partialCoverageWarning": true,
+      "uncoveredRedPx": 41,
+      "healthySkinExcessPx": 6455,
+      "healthyExcessPct": 52,
+      "faintSpots": [],
+      "elapsedSec": 10.59,
+      "wounds": [
+        {
+          "method": "MobileSAM (ViT-Tiny WASM)",
+          "confidence": 0.961,
+          "bbox": [
+            94,
+            44,
+            160,
+            187
+          ],
+          "center": [
+            153.7,
+            126
+          ],
+          "woundLength": 215.8,
+          "woundWidth": 121.8,
+          "angleDeg": -54.2
+        },
+        {
+          "method": "MobileSAM (ViT-Tiny WASM)",
+          "confidence": 0.939,
+          "bbox": [
+            33,
+            183,
+            28,
+            27
+          ],
+          "center": [
+            47,
+            197.7
+          ],
+          "woundLength": 35.5,
+          "woundWidth": 15.2,
+          "angleDeg": -41.3
+        }
+      ],
+      "statusPill": "Done \u2014 2 wounds detected in 10.59s via MobileSAM (ViT-Tiny WASM).",
+      "sawPhotoOverlay": true
+    },
+    {
+      "set": "Gallery",
+      "image": "cut_56.png",
+      "found": true,
+      "enhanced": true,
+      "fallbackReason": null,
+      "partialCoverageWarning": true,
+      "uncoveredRedPx": 11,
+      "healthySkinExcessPx": 1238,
+      "healthyExcessPct": 32,
+      "faintSpots": [],
+      "elapsedSec": 9.34,
+      "wounds": [
+        {
+          "method": "MobileSAM (ViT-Tiny WASM)",
+          "confidence": 0.935,
+          "bbox": [
+            62,
+            105,
+            153,
+            63
+          ],
+          "center": [
+            141.2,
+            131.1
+          ],
+          "woundLength": 154.6,
+          "woundWidth": 49.7,
+          "angleDeg": 13.6
+        }
+      ],
+      "statusPill": "Done \u2014 wound detected in 9.34s via MobileSAM (ViT-Tiny WASM).",
+      "sawPhotoOverlay": true
+    },
+    {
+      "set": "Gallery",
+      "image": "laseration_4.png",
+      "found": true,
+      "enhanced": false,
+      "fallbackReason": null,
+      "partialCoverageWarning": true,
+      "uncoveredRedPx": 9,
+      "healthySkinExcessPx": 6224,
+      "healthyExcessPct": 65,
+      "faintSpots": [
+        {
+          "bbox": [
+            142,
+            240,
+            34,
+            42
+          ],
+          "boxCenter": [
+            158.1013980529026,
+            261.32660899929004
+          ],
+          "woundLength": 48.67179043358832,
+          "woundWidth": 33.94990851379619,
+          "maxRed": 10.9,
+          "area": 1074
+        },
+        {
+          "bbox": [
+            201,
+            190,
+            29,
+            72
+          ],
+          "boxCenter": [
+            215.28750352814737,
+            226.37248554098534
+          ],
+          "woundLength": 70.97288976664443,
+          "woundWidth": 27.725650603296764,
+          "maxRed": 7.6,
+          "area": 774
+        }
+      ],
+      "elapsedSec": 9.98,
+      "wounds": [
+        {
+          "method": "MobileSAM (ViT-Tiny WASM)",
+          "confidence": 0.964,
+          "bbox": [
+            16,
+            141,
+            86,
+            123
+          ],
+          "center": [
+            52.8,
+            199.3
+          ],
+          "woundLength": 128.9,
+          "woundWidth": 84.5,
+          "angleDeg": -81.2
+        },
+        {
+          "method": "MobileSAM (ViT-Tiny WASM)",
+          "confidence": 0.955,
+          "bbox": [
+            216,
+            137,
+            111,
+            94
+          ],
+          "center": [
+            272.1,
+            167
+          ],
+          "woundLength": 114.8,
+          "woundWidth": 96.9,
+          "angleDeg": -18.7
+        }
+      ],
+      "statusPill": "Done \u2014 2 wounds detected in 9.98s via MobileSAM (ViT-Tiny WASM).",
+      "sawPhotoOverlay": true
+    },
+    {
+      "set": "Gallery",
+      "image": "burns_2.png",
+      "found": true,
+      "enhanced": true,
+      "fallbackReason": null,
+      "partialCoverageWarning": true,
+      "uncoveredRedPx": 1,
+      "healthySkinExcessPx": 1318,
+      "healthyExcessPct": 61,
+      "faintSpots": [
+        {
+          "bbox": [
+            220,
+            192,
+            100,
+            32
+          ],
+          "boxCenter": [
+            269.6571453750789,
+            205.24506824804908
+          ],
+          "woundLength": 103.22098841068664,
+          "woundWidth": 22.989948009251187,
+          "maxRed": 9.7,
+          "area": 1452
+        }
+      ],
+      "elapsedSec": 10.47,
+      "wounds": [
+        {
+          "method": "MobileSAM (ViT-Tiny WASM)",
+          "confidence": 0.859,
+          "bbox": [
+            113,
+            186,
+            89,
+            57
+          ],
+          "center": [
+            158.3,
+            211.3
+          ],
+          "woundLength": 97.3,
+          "woundWidth": 46.3,
+          "angleDeg": -24.5
+        },
+        {
+          "method": "MobileSAM (ViT-Tiny WASM)",
+          "confidence": 0.921,
+          "bbox": [
+            214,
+            120,
+            33,
+            23
+          ],
+          "center": [
+            230.2,
+            130.1
+          ],
+          "woundLength": 32.7,
+          "woundWidth": 21,
+          "angleDeg": 12.1
+        }
+      ],
+      "statusPill": "Done \u2014 2 wounds detected in 10.47s via MobileSAM (ViT-Tiny WASM).",
+      "sawPhotoOverlay": true
+    },
+    {
+      "set": "Gallery",
+      "image": "normal_48.png",
+      "found": false,
+      "wounds": [],
+      "isVeryPoor": false,
+      "enhanced": true,
+      "partialCoverageWarning": false,
+      "elapsedSec": 0.49,
+      "statusPill": "Done in 0.49s \u2014 no wound detected.",
+      "sawPhotoOverlay": true
+    },
+    {
+      "set": "Unseen Upload",
+      "image": "abrasions_148.png",
+      "found": true,
+      "enhanced": true,
+      "fallbackReason": null,
+      "partialCoverageWarning": true,
+      "uncoveredRedPx": 32,
+      "healthySkinExcessPx": 7529,
+      "healthyExcessPct": 63,
+      "faintSpots": [
+        {
+          "bbox": [
+            57,
+            69,
+            26,
+            15
+          ],
+          "boxCenter": [
+            70.38437978688415,
+            76.78579498486798
+          ],
+          "woundLength": 28.728750005190822,
+          "woundWidth": 9.969852182744393,
+          "maxRed": 8,
+          "area": 158
+        }
+      ],
+      "elapsedSec": 10.05,
+      "wounds": [
+        {
+          "method": "MobileSAM (ViT-Tiny WASM)",
+          "confidence": 0.964,
+          "bbox": [
+            96,
+            55,
+            160,
+            176
+          ],
+          "center": [
+            195.4,
+            125.3
+          ],
+          "woundLength": 216.3,
+          "woundWidth": 114.6,
+          "angleDeg": 51.1
+        },
+        {
+          "method": "MobileSAM (ViT-Tiny WASM)",
+          "confidence": 0.932,
+          "bbox": [
+            290,
+            182,
+            27,
+            27
+          ],
+          "center": [
+            301.7,
+            197.3
+          ],
+          "woundLength": 33.6,
+          "woundWidth": 15.9,
+          "angleDeg": 45.9
+        }
+      ],
+      "statusPill": "Done \u2014 2 wounds detected in 10.05s via MobileSAM (ViT-Tiny WASM).",
+      "sawPhotoOverlay": true
+    },
+    {
+      "set": "Unseen Upload",
+      "image": "cut_82.png",
+      "found": true,
+      "enhanced": true,
+      "fallbackReason": null,
+      "partialCoverageWarning": true,
+      "uncoveredRedPx": 10,
+      "healthySkinExcessPx": 4665,
+      "healthyExcessPct": 116,
+      "faintSpots": [],
+      "elapsedSec": 9.45,
+      "wounds": [
+        {
+          "method": "MobileSAM (ViT-Tiny WASM)",
+          "confidence": 0.946,
+          "bbox": [
+            136,
+            105,
+            175,
+            64
+          ],
+          "center": [
+            221.1,
+            133.7
+          ],
+          "woundLength": 174.7,
+          "woundWidth": 59.7,
+          "angleDeg": -9.9
+        }
+      ],
+      "statusPill": "Done \u2014 wound detected in 9.45s via MobileSAM (ViT-Tiny WASM).",
+      "sawPhotoOverlay": true
+    },
+    {
+      "set": "Unseen Upload",
+      "image": "abrasions_55.png",
+      "found": true,
+      "enhanced": true,
+      "fallbackReason": null,
+      "partialCoverageWarning": true,
+      "uncoveredRedPx": 25,
+      "healthySkinExcessPx": 4504,
+      "healthyExcessPct": 68,
+      "faintSpots": [
+        {
+          "bbox": [
+            30,
+            239,
+            165,
+            45
+          ],
+          "boxCenter": [
+            110.13984154525434,
+            264.7160633346697
+          ],
+          "woundLength": 164.94806219308964,
+          "woundWidth": 39.616951406040144,
+          "maxRed": 7.8,
+          "area": 1661
+        },
+        {
+          "bbox": [
+            137,
+            105,
+            72,
+            21
+          ],
+          "boxCenter": [
+            172.61911767074625,
+            114.34635171544024
+          ],
+          "woundLength": 72.06334623097987,
+          "woundWidth": 21.06613467110263,
+          "maxRed": 10.4,
+          "area": 918
+        }
+      ],
+      "elapsedSec": 9.37,
+      "wounds": [
+        {
+          "method": "MobileSAM (ViT-Tiny WASM)",
+          "confidence": 0.797,
+          "bbox": [
+            151,
+            146,
+            177,
+            108
+          ],
+          "center": [
+            243.3,
+            200.5
+          ],
+          "woundLength": 174.7,
+          "woundWidth": 83.3,
+          "angleDeg": -16.1
+        }
+      ],
+      "statusPill": "Done \u2014 wound detected in 9.37s via MobileSAM (ViT-Tiny WASM).",
+      "sawPhotoOverlay": true
+    },
+    {
+      "set": "Unseen Upload",
+      "image": "normal_13.png",
+      "found": false,
+      "wounds": [],
+      "isVeryPoor": true,
+      "enhanced": true,
+      "partialCoverageWarning": false,
+      "elapsedSec": 0.46,
+      "statusPill": "Done in 0.46s \u2014 photo too dark or blurry to detect reliably.",
+      "sawPhotoOverlay": true
+    },
+    {
+      "set": "Unseen Upload",
+      "image": "laseration_54.png",
+      "found": true,
+      "enhanced": true,
+      "fallbackReason": null,
+      "partialCoverageWarning": true,
+      "uncoveredRedPx": 96,
+      "healthySkinExcessPx": 7795,
+      "healthyExcessPct": 120,
+      "faintSpots": [
+        {
+          "bbox": [
+            16,
+            133,
+            33,
+            51
+          ],
+          "boxCenter": [
+            29.046349216840643,
+            156.05285282569395
+          ],
+          "woundLength": 55.95468457880783,
+          "woundWidth": 18.439886305988143,
+          "maxRed": 9.3,
+          "area": 561
+        },
+        {
+          "bbox": [
+            184,
+            206,
+            13,
+            20
+          ],
+          "boxCenter": [
+            189.8068569388708,
+            215.76473598294967
+          ],
+          "woundLength": 20.54432395559141,
+          "woundWidth": 12.546988017506983,
+          "maxRed": 10.5,
+          "area": 189
+        }
+      ],
+      "elapsedSec": 9.29,
+      "wounds": [
+        {
+          "method": "MobileSAM (ViT-Tiny WASM)",
+          "confidence": 0.916,
+          "bbox": [
+            63,
+            88,
+            115,
+            200
+          ],
+          "center": [
+            129.1,
+            186.4
+          ],
+          "woundLength": 206.1,
+          "woundWidth": 109.4,
+          "angleDeg": -72.6
+        }
+      ],
+      "statusPill": "Done \u2014 wound detected in 9.29s via MobileSAM (ViT-Tiny WASM).",
+      "sawPhotoOverlay": true
+    },
+    {
+      "set": "Unseen Upload",
+      "image": "abrasions_157.png",
+      "found": true,
+      "enhanced": false,
+      "fallbackReason": null,
+      "partialCoverageWarning": true,
+      "uncoveredRedPx": 8,
+      "healthySkinExcessPx": 323,
+      "healthyExcessPct": 6,
+      "faintSpots": [
+        {
+          "bbox": [
+            147,
+            37,
+            38,
+            49
+          ],
+          "boxCenter": [
+            172.06079432466404,
+            56.13343543423829
+          ],
+          "woundLength": 54.99911007323211,
+          "woundWidth": 37.086682901994074,
+          "maxRed": 11.2,
+          "area": 694
+        }
+      ],
+      "elapsedSec": 9.99,
+      "wounds": [
+        {
+          "method": "MobileSAM (ViT-Tiny WASM)",
+          "confidence": 0.98,
+          "bbox": [
+            152,
+            119,
+            97,
+            67
+          ],
+          "center": [
+            201.3,
+            151.4
+          ],
+          "woundLength": 103.5,
+          "woundWidth": 60.1,
+          "angleDeg": -24.3
+        },
+        {
+          "method": "MobileSAM (ViT-Tiny WASM)",
+          "confidence": 0.903,
+          "bbox": [
+            32,
+            285,
+            37,
+            29
+          ],
+          "center": [
+            51.6,
+            296.2
+          ],
+          "woundLength": 36.7,
+          "woundWidth": 26,
+          "angleDeg": -26.8
+        }
+      ],
+      "statusPill": "Done \u2014 2 wounds detected in 9.99s via MobileSAM (ViT-Tiny WASM).",
+      "sawPhotoOverlay": true
+    },
+    {
+      "set": "Unseen Upload",
+      "image": "laseration_8.png",
+      "found": true,
+      "enhanced": false,
+      "fallbackReason": null,
+      "partialCoverageWarning": true,
+      "uncoveredRedPx": 53,
+      "healthySkinExcessPx": 3675,
+      "healthyExcessPct": 53,
+      "faintSpots": [
+        {
+          "bbox": [
+            245,
+            208,
+            87,
+            137
+          ],
+          "boxCenter": [
+            280.4835911444122,
+            280.1017895291461
+          ],
+          "woundLength": 158.9756392616638,
+          "woundWidth": 65.47077216051323,
+          "maxRed": 10.3,
+          "area": 3605
+        },
+        {
+          "bbox": [
+            234,
+            74,
+            76,
+            59
+          ],
+          "boxCenter": [
+            268.41582418915635,
+            91.88133428814966
+          ],
+          "woundLength": 81.0536485755834,
+          "woundWidth": 58.61729001179698,
+          "maxRed": 9,
+          "area": 1415
+        }
+      ],
+      "elapsedSec": 8.99,
+      "wounds": [
+        {
+          "method": "MobileSAM (ViT-Tiny WASM)",
+          "confidence": 0.98,
+          "bbox": [
+            87,
+            107,
+            147,
+            127
+          ],
+          "center": [
+            174.1,
+            184
+          ],
+          "woundLength": 182,
+          "woundWidth": 80.5,
+          "angleDeg": -37.8
+        }
+      ],
+      "statusPill": "Done \u2014 wound detected in 8.99s via MobileSAM (ViT-Tiny WASM).",
+      "sawPhotoOverlay": true
+    },
+    {
+      "set": "Unseen Upload",
+      "image": "abrasions_135.png",
+      "found": true,
+      "enhanced": true,
+      "fallbackReason": null,
+      "partialCoverageWarning": true,
+      "uncoveredRedPx": 18,
+      "healthySkinExcessPx": 3211,
+      "healthyExcessPct": 27,
+      "faintSpots": [],
+      "elapsedSec": 12.1,
+      "wounds": [
+        {
+          "method": "MobileSAM (ViT-Tiny WASM)",
+          "confidence": 0.968,
+          "bbox": [
+            141,
+            83,
+            121,
+            77
+          ],
+          "center": [
+            200,
+            122.2
+          ],
+          "woundLength": 121.9,
+          "woundWidth": 76.9,
+          "angleDeg": 6.7
+        },
+        {
+          "method": "MobileSAM (ViT-Tiny WASM)",
+          "confidence": 0.954,
+          "bbox": [
+            63,
+            265,
+            82,
+            65
+          ],
+          "center": [
+            103.7,
+            296.8
+          ],
+          "woundLength": 83.2,
+          "woundWidth": 62.7,
+          "angleDeg": 9.9
+        },
+        {
+          "method": "MobileSAM (ViT-Tiny WASM)",
+          "confidence": 0.941,
+          "bbox": [
+            75,
+            107,
+            65,
+            74
+          ],
+          "center": [
+            109.9,
+            147.6
+          ],
+          "woundLength": 85,
+          "woundWidth": 51.4,
+          "angleDeg": 48.1
+        },
+        {
+          "method": "MobileSAM (ViT-Tiny WASM)",
+          "confidence": 0.914,
+          "bbox": [
+            186,
+            262,
+            38,
+            49
+          ],
+          "center": [
+            204.3,
+            285.9
+          ],
+          "woundLength": 49.5,
+          "woundWidth": 37.7,
+          "angleDeg": 85
+        }
+      ],
+      "statusPill": "Done \u2014 4 wounds detected in 12.10s via MobileSAM (ViT-Tiny WASM).",
+      "sawPhotoOverlay": true
+    },
+    {
+      "set": "Unseen Upload",
+      "image": "cut_7.png",
+      "found": true,
+      "enhanced": true,
+      "fallbackReason": null,
+      "partialCoverageWarning": true,
+      "uncoveredRedPx": 4,
+      "healthySkinExcessPx": 0,
+      "healthyExcessPct": 0,
+      "faintSpots": [
+        {
+          "bbox": [
+            9,
+            247,
+            117,
+            57
+          ],
+          "boxCenter": [
+            69.00930458448927,
+            270.14849118946114
+          ],
+          "woundLength": 116.11233670989083,
+          "woundWidth": 58.78946533347592,
+          "maxRed": 13.8,
+          "area": 3245
+        },
+        {
+          "bbox": [
+            35,
+            134,
+            66,
+            102
+          ],
+          "boxCenter": [
+            62.287622858264065,
+            188.00830944349025
+          ],
+          "woundLength": 104.00972288324112,
+          "woundWidth": 70.34145550245043,
+          "maxRed": 9.9,
+          "area": 2057
+        }
+      ],
+      "elapsedSec": 9.68,
+      "wounds": [
+        {
+          "method": "MobileSAM (ViT-Tiny WASM)",
+          "confidence": 0.943,
+          "bbox": [
+            119,
+            96,
+            73,
+            92
+          ],
+          "center": [
+            154.8,
+            144.1
+          ],
+          "woundLength": 105.5,
+          "woundWidth": 31,
+          "angleDeg": -55.8
+        }
+      ],
+      "statusPill": "Done \u2014 wound detected in 9.68s via MobileSAM (ViT-Tiny WASM).",
+      "sawPhotoOverlay": true
+    },
+    {
+      "set": "Unseen Upload",
+      "image": "abrasions_78.png",
+      "found": true,
+      "enhanced": true,
+      "fallbackReason": null,
+      "partialCoverageWarning": true,
+      "uncoveredRedPx": 17,
+      "healthySkinExcessPx": 1659,
+      "healthyExcessPct": 16,
+      "faintSpots": [],
+      "elapsedSec": 10.62,
+      "wounds": [
+        {
+          "method": "MobileSAM (ViT-Tiny WASM)",
+          "confidence": 0.947,
+          "bbox": [
+            172,
+            98,
+            96,
+            143
+          ],
+          "center": [
+            219.3,
+            169.4
+          ],
+          "woundLength": 149.6,
+          "woundWidth": 89.3,
+          "angleDeg": -73
+        },
+        {
+          "method": "MobileSAM (ViT-Tiny WASM)",
+          "confidence": 0.899,
+          "bbox": [
+            89,
+            184,
+            70,
+            84
+          ],
+          "center": [
+            120.6,
+            222.9
+          ],
+          "woundLength": 95.1,
+          "woundWidth": 59.7,
+          "angleDeg": -50.1
+        }
+      ],
+      "statusPill": "Done \u2014 2 wounds detected in 10.62s via MobileSAM (ViT-Tiny WASM).",
+      "sawPhotoOverlay": true
+    }
+  ]
+}
